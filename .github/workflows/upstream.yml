@@ -294,6 +294,9 @@ jobs:
         git_clone https://github.com/muink/openwrt-fastfetch
         ) &
         (
+        git_sparse_clone softethervpn5 "https://github.com/tonyliangli/openwrt-packages" luci-app-softethervpn5
+        ) &
+        (
         git_clone https://github.com/gSpotx2f/luci-app-temp-status
         git_clone https://github.com/gSpotx2f/luci-app-cpu-perf
         git_clone https://github.com/gSpotx2f/luci-app-log
@@ -374,7 +377,6 @@ jobs:
         git_clone https://github.com/calfeche13/luci-app-public-ip-monitor
         git_clone https://github.com/tty228/luci-app-wechatpush
         git_clone https://github.com/sbwml/luci-app-mentohust mentohust1 && mvdir mentohust1
-        git_clone https://github.com/vernette/beszel-agent-openwrt && mvdir beszel-agent-openwrt
         # git_clone https://github.com/natpierce/luci-app-natpierce natpierce && mv natpierce/luci-app-natpierce ./;rm -rf natpierce
         git_clone https://github.com/huchd0/luci-app-netwiz
         git_clone https://github.com/nooblk-98/luci-app-netstat
@@ -589,7 +591,7 @@ jobs:
           -e 's/+\(uhttpd\|luci\|luci-ssl\)\( \|$\)//' \
           */Makefile
         sed -i 's/+docker\( \|$\| +dockerd\)/+docker +dockerd /' !(luci-app-docker*)/Makefile
-        sed -i "s/192.168.0.1/10.0.0.1/g" luci-app-onekeyap/{htdocs/luci-static/resources/view/network/onekeyap.js,root/usr/libexec/onekeyap,root/etc/config/onekeyap}
+        sed -i "s/192.168.0.1/10.10.10.2/g" luci-app-onekeyap/{htdocs/luci-static/resources/view/network/onekeyap.js,root/usr/libexec/onekeyap,root/etc/config/onekeyap}
         chmod +x github/diy/*.sh
         bash .github/diy/create_acl_for_luci.sh -a >/dev/null 2>&1 || true
         bash .github/diy/convert_translation.sh -a >/dev/null 2>&1 || true
