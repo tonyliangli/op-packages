@@ -8,7 +8,7 @@ LUCI_DEPENDS:=+luci-base +banip +nftables +kmod-nft-core +msmtp
 LUCI_PKGARCH:=all
 
 PKG_VERSION:=26.11
-PKG_RELEASE:=2
+PKG_RELEASE:=5
 PKG_LICENSE:=Apache-2.0
 PKG_MAINTAINER:=permails <logo@permails.com>
 

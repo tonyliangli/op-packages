@@ -4,7 +4,7 @@ LUCI_TITLE:=NetTask - Custom Script Manager
 LUCI_DEPENDS:=+luci-lib-fs +luci-compat
 LUCI_PKGARCH:=all
 PKG_VERSION:=2.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=5
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

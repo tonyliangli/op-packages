@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-timecontrol
 PKG_VERSION:=2.4.10
-PKG_RELEASE:=6
+PKG_RELEASE:=13
 
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)
 PO2LMO_DIR:=$(TOPDIR)/feeds/luci/modules/luci-base/src

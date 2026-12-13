@@ -10,7 +10,7 @@ LUCI_TITLE:=luci-app-guest-wifi
 LUCI_DEPENDS:=
 LUCI_PKGARCH:=all
 PKG_VERSION:=1.0
-PKG_RELEASE:=3
+PKG_RELEASE:=7
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
