@@ -21,19 +21,6 @@
  
  PKG_NAME:=luci-app-easytier
 
---- a/luci-app-bypass/root/etc/init.d/bypass
-+++ b/luci-app-bypass/root/etc/init.d/bypass
-@@ -711,8 +711,9 @@ gen_dns(){
- 	cat >$DNS_T <<-EOF
- 		force-AAAA-SOA yes
- 		speed-check-mode none
-+		force-qtype-SOA 65
- 		cache-size 0
- 		cache-persist no
- 		log-level fatal
- 		log-file $LOG
- 	EOF
-
 --- a/fullconenat/Makefile
 +++ b/fullconenat/Makefile
 @@ -36,7 +36,7 @@ define Package/ip6tables-mod-fullconenat
