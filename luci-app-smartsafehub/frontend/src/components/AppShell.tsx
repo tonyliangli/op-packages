@@ -5,18 +5,22 @@ import { ROUTE_BY_NAME } from '../app/routes';
 import type { AppRoute } from '../app/routes';
 import { applyDocumentTheme, persistColorTheme, readColorTheme } from '../utils/theme';
 import type { ColorTheme } from '../utils/theme';
+import type { FeaturedSensorView } from '../utils/featuredSensor';
 import { ProductHeader } from './ProductHeader';
 import { ProductNavigation } from './ProductNavigation';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'smartsafehub.sidebar.collapsed';
 
 interface AppShellProps {
+  accountRegistered: boolean | null;
+  featuredSensor?: FeaturedSensorView | null;
   children: ComponentChildren;
   loading: boolean;
   onRefresh: () => void;
   refreshing: boolean;
   route: AppRoute;
   updateCount: number;
+  demo?: boolean;
 }
 
 function readSidebarCollapsed(): boolean {
@@ -32,12 +36,15 @@ function readSidebarCollapsed(): boolean {
 }
 
 export function AppShell({
+  accountRegistered,
+  featuredSensor = null,
   children,
   loading,
   onRefresh,
   refreshing,
   route,
   updateCount,
+  demo = false,
 }: AppShellProps) {
   const copy = ROUTE_BY_NAME[route];
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
@@ -69,6 +76,8 @@ export function AppShell({
       data-theme={theme}
     >
       <ProductNavigation
+        accountRegistered={accountRegistered}
+        demo={demo}
         collapsed={sidebarCollapsed}
         loading={loading}
         onRefresh={onRefresh}
@@ -82,6 +91,7 @@ export function AppShell({
       />
       <div class="min-w-0 md:min-h-screen">
         <ProductHeader
+          featuredSensor={featuredSensor}
           description={copy.description}
           loading={loading}
           onRefresh={onRefresh}

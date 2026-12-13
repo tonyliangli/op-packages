@@ -140,6 +140,203 @@ sample-two.example'
 	ss_spec_assert_eq "$DNS_CHECK_COUNT" '2'
 )
 
+# A larger, overlapping fixture exercises sorted streaming, tmpfs cleanup and
+# precedence without downloading any external artifact.
+ss_case_blocklist_tmpfs() (
+	set -eu
+	TMP_DIR="$(ss_spec_tmpdir)"
+	trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+	SS_TMP_DIR="$TMP_DIR/tmp"
+	SS_DNSMASQ_DIR="$TMP_DIR/dnsmasq.d"
+	SS_BLOCKLIST_FILE="$SS_DNSMASQ_DIR/safeshield.blocklist"
+	ss_min_valid_line_count=1
+	ss_max_blocklist_file_size_kb=1024
+	ss_dnsmasq_sanity_check=0
+	mkdir -p "$SS_TMP_DIR" "$SS_DNSMASQ_DIR"
+	ss_should_stop() { [ "${STOP_NOW:-0}" = 1 ]; }
+	ss_status_set() { :; }
+	ss_status_add_error() { :; }
+	log_info() { :; }
+	log_error() { :; }
+	ss_blocklist_tmp_path() { printf '%s/.safeshield.blocklist.tmp.%s\n' "$SS_DNSMASQ_DIR" "$$"; }
+	ss_install_blocklist_atomic() { mv -f "$1" "$2"; }
+	DNSMASQ_PATCHED=1
+	ss_dnsmasq_safeshield_block_supported() { [ "$DNSMASQ_PATCHED" = '1' ]; }
+	# shellcheck disable=SC1091
+	. "$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+
+	awk 'BEGIN { for (i = 1; i <= 6000; i++) printf "ads%05d.example\n", i }' >"$SS_TMP_DIR/api.0.block.txt"
+	awk 'BEGIN { for (i = 4000; i <= 10000; i++) printf "ads%05d.example\n", i }' >"$SS_TMP_DIR/api.1.block.txt"
+	printf '%s\n' 'ads00042.example' 'hub-allow.example' >"$SS_TMP_DIR/api.2.allow.txt"
+	printf '%s\n' 'hub-allow.example' 'local.example' >"$SS_TMP_DIR/local.block.txt"
+	printf '%s\n' 'local.example' 'ads00042.example' >"$SS_TMP_DIR/local.allow.txt"
+
+	# Prior implementations left 7 merge scratch files on tmpfs. Even stale
+	# files from a previous run must be released after this refresh.
+	printf 'stale\n' >"$SS_TMP_DIR/effective-api-blocks.domains"
+	printf 'stale\n' >"$SS_TMP_DIR/final-blocks.domains"
+	ss_merge_lists
+	ss_spec_assert_eq "$(grep -c '^safeshield-block=/' "$SS_BLOCKLIST_FILE")" '10000'
+	ss_spec_assert_eq "$(grep -c '^server=/' "$SS_BLOCKLIST_FILE")" '2'
+	ss_spec_assert_file_contains "$SS_BLOCKLIST_FILE" 'safeshield-block=/hub-allow.example/'
+	ss_spec_assert_file_not_contains "$SS_BLOCKLIST_FILE" 'safeshield-block=/ads00042.example/'
+	ss_spec_assert_file_line "$SS_BLOCKLIST_FILE" 'server=/ads00042.example/#'
+	ss_spec_assert_file_line "$SS_BLOCKLIST_FILE" 'server=/local.example/#'
+	# Cached source shards and local rules must not be deleted by cleanup.
+	ss_spec_assert_exists "$SS_TMP_DIR/api.0.block.txt"
+	ss_spec_assert_exists "$SS_TMP_DIR/local.block.txt"
+	for derived in \
+		api-blocks.domains api-allows.domains \
+		effective-local-blocks.domains effective-api-allows.domains \
+		effective-allows.domains effective-api-blocks.domains final-blocks.domains; do
+		ss_spec_assert_not_exists "$SS_TMP_DIR/$derived"
+	done
+
+	# Stock dnsmasq rules retain identical precedence and order.
+	DNSMASQ_PATCHED=0
+	ss_merge_lists
+	ss_spec_assert_eq "$(grep -c '^address=/' "$SS_BLOCKLIST_FILE")" '10000'
+	ss_spec_assert_file_line "$SS_BLOCKLIST_FILE" 'address=/hub-allow.example/#'
+	ss_spec_assert_file_not_contains "$SS_BLOCKLIST_FILE" 'address=/ads00042.example/#'
+	for derived in api-blocks.domains effective-api-blocks.domains final-blocks.domains; do
+		ss_spec_assert_not_exists "$SS_TMP_DIR/$derived"
+	done
+
+	# A cancelled refresh must not install partial rules or retain scratch.
+	before="$(cksum "$SS_BLOCKLIST_FILE")"
+	STOP_NOW=1
+	result=0
+	ss_merge_lists || result=$?
+	ss_spec_assert_eq "$result" '130'
+	ss_spec_assert_eq "$(cksum "$SS_BLOCKLIST_FILE")" "$before"
+	ss_spec_assert_not_exists "$SS_TMP_DIR/api-blocks.domains"
+	ss_spec_assert_not_exists "$SS_TMP_DIR/effective-api-blocks.domains"
+)
+
+# Print an actionable diff if this ordering contract regresses in CI.
+ss_assert_legacy_blocklist_order() (
+	# Use a subshell to keep these variables scoped under POSIX sh.
+	expected="$1"
+	actual_file="$2"
+	expected_file="${actual_file}.expected.$$"
+
+	printf '%s\n' "$expected" >"$expected_file"
+	if ! cmp -s "$expected_file" "$actual_file"; then
+		diff -u "$expected_file" "$actual_file" >&2 || :
+		rm -f "$expected_file"
+		return 1
+	fi
+	rm -f "$expected_file"
+)
+
+# Ordering is part of our byte-for-byte legacy blocklist compatibility.
+# Sorting decorated dnsmasq rule strings changes prefix ordering ("foo" vs
+# "foo-bar" / "foo.bar"); always compare by the undressed domain field.
+ss_case_blocklist_legacy_order() (
+	set -eu
+	TMP_DIR="$(ss_spec_tmpdir)"
+	trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+	SS_TMP_DIR="$TMP_DIR/tmp"
+	SS_DNSMASQ_DIR="$TMP_DIR/dnsmasq.d"
+	SS_BLOCKLIST_FILE="$SS_DNSMASQ_DIR/safeshield.blocklist"
+	ss_min_valid_line_count=0
+	ss_max_blocklist_file_size_kb=1024
+	ss_dnsmasq_sanity_check=0
+	mkdir -p "$SS_TMP_DIR" "$SS_DNSMASQ_DIR"
+	ss_should_stop() { return 1; }
+	ss_status_set() { :; }
+	ss_status_add_error() { :; }
+	log_info() { :; }
+	log_error() { :; }
+	ss_blocklist_tmp_path() { printf '%s/.safeshield.blocklist.tmp.%s\n' "$SS_DNSMASQ_DIR" "$$"; }
+	ss_install_blocklist_atomic() { mv -f "$1" "$2"; }
+	DNSMASQ_PATCHED=1
+	ss_dnsmasq_safeshield_block_supported() { [ "$DNSMASQ_PATCHED" = '1' ]; }
+	# shellcheck disable=SC1091
+	. "$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+	# API shards are pre-sorted by ss_download_api_artifacts().  Keep this
+	# fixture representative of the actual -m (merge) precondition.
+	printf '%s\n' 'abc.test' 'foo' 'foo-bar' 'foo.bar' 'foo_bar' |
+		LC_ALL=C sort -u >"$SS_TMP_DIR/api.0.block.txt"
+	printf '%s\n' 'abc.test-more' 'abc.test.uk' |
+		LC_ALL=C sort -u >"$SS_TMP_DIR/api.1.block.txt"
+	ss_merge_lists
+	expected='safeshield-block=/abc.test/
+safeshield-block=/abc.test-more/
+safeshield-block=/abc.test.uk/
+safeshield-block=/foo/
+safeshield-block=/foo-bar/
+safeshield-block=/foo.bar/
+safeshield-block=/foo_bar/'
+	ss_assert_legacy_blocklist_order "$expected" "$SS_BLOCKLIST_FILE"
+	DNSMASQ_PATCHED=0
+	ss_merge_lists
+	expected='address=/abc.test/#
+address=/abc.test-more/#
+address=/abc.test.uk/#
+address=/foo/#
+address=/foo-bar/#
+address=/foo.bar/#
+address=/foo_bar/#'
+	ss_assert_legacy_blocklist_order "$expected" "$SS_BLOCKLIST_FILE"
+)
+
+# Both low-memory filtering paths must retain the legacy allow precedence and
+# the original local-block-first rule stream. The final merge sorts afterwards.
+ss_case_blocklist_low_memory() (
+	set -eu
+	TMP_DIR="$(ss_spec_tmpdir)"
+	trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+	mkdir -p "$TMP_DIR"
+	SS_TMP_DIR="$TMP_DIR"
+	# shellcheck disable=SC1091
+	. "$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+	cat >"$TMP_DIR/blocks" <<'DATA'
+ads.example
+foo
+foo-bar
+sub.ads.example
+invalid/path
+CAPS.example
+valid.example
+DATA
+	printf '%s\n' 'local.example' >"$TMP_DIR/local"
+	: >"$TMP_DIR/shadow"
+	ss_write_effective_block_rules \
+		"$TMP_DIR/shadow" "$TMP_DIR/local" "$TMP_DIR/blocks" \
+		"$TMP_DIR/result" 'safeshield-block=/' '/'
+	expected='safeshield-block=/local.example/
+safeshield-block=/ads.example/
+safeshield-block=/foo/
+safeshield-block=/foo-bar/
+safeshield-block=/sub.ads.example/
+safeshield-block=/valid.example/'
+	ss_spec_assert_eq "$(cat "$TMP_DIR/result")" "$expected"
+
+	# A present allow shadows the matching Hub block and its descendants, but
+	# does not remove an explicit local block or unrelated Hub domains.
+	printf '%s\n' 'foo' 'ads.example' >"$TMP_DIR/shadow"
+	ss_write_effective_block_rules \
+		"$TMP_DIR/shadow" "$TMP_DIR/local" "$TMP_DIR/blocks" \
+		"$TMP_DIR/result" 'address=/' '/#'
+	expected='address=/local.example/#
+address=/foo-bar/#
+address=/valid.example/#'
+	ss_spec_assert_eq "$(cat "$TMP_DIR/result")" "$expected"
+
+	# When the local list is empty, the no-allow fast path must still process
+	# Hub block records (including the first record of the second input file).
+	: >"$TMP_DIR/local"
+	: >"$TMP_DIR/shadow"
+	ss_write_effective_block_rules \
+		"$TMP_DIR/shadow" "$TMP_DIR/local" "$TMP_DIR/blocks" \
+		"$TMP_DIR/result" 'address=/' '/#'
+	ss_spec_assert_eq "$(head -n 1 "$TMP_DIR/result")" 'address=/ads.example/#'
+	ss_spec_assert_eq "$(grep -c '^address=/' "$TMP_DIR/result")" '5'
+	BLOCKLIST="$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+	ss_spec_assert_file_contains "$BLOCKLIST" 'sort -S 1M -u -t/ -k2,2 -o "$final" "$final"'
+)
+
 ss_case_multi_artifact() (
 	set -eu
 	TMP_DIR="$(ss_spec_tmpdir)"
@@ -150,7 +347,6 @@ ss_case_multi_artifact() (
 	SS_RESOLVED_SOURCES="$SS_TMP_DIR/resolved-sources.tsv"
 	SS_ARTIFACT_CACHE_STATE="$SS_TMP_DIR/artifact-sources.state"
 	SS_MAX_ARTIFACT_SOURCES=16
-	ss_license_key='test-license'
 	ss_download_retry=1
 	ss_download_timeout=10
 	ss_max_blocklist_file_size_kb=1024
@@ -159,11 +355,13 @@ ss_case_multi_artifact() (
 	ss_status_set() { :; }
 	ss_status_add_error() { :; }
 	log_info() { :; }
+	log_warn() { :; }
 	log_error() { :; }
 	log_ok() { :; }
 	command_exists() { command -v "$1" >/dev/null 2>&1; }
 	# shellcheck disable=SC1091
 	. "$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+	ss_device_credential_token() { printf '%s\n' 'test-device-credential'; }
 	ss_write_resolve_payload() { printf '{}\n' >"$1"; }
 	ss_http_post_json() { printf '{}\n' >"$3"; }
 	ss_json_get_file() {
@@ -184,8 +382,8 @@ ss_case_multi_artifact() (
 			'@.artifact.tier') printf '%s\n' 'pro' ;;
 			'@.artifact.version') printf '%s\n' '20260830T120000Z' ;;
 			'@.artifact.unique_domains' | '@.artifact.rules') printf '%s\n' '4' ;;
-			'@.license.plan') printf '%s\n' 'pro' ;;
-			'@.license.status') printf '%s\n' 'active' ;;
+			'@.entitlement.plan') printf '%s\n' 'pro' ;;
+			'@.entitlement.status') printf '%s\n' 'active' ;;
 			'@.device.profile') printf '%s\n' 'test-profile' ;;
 			*) : ;;
 		esac
@@ -277,7 +475,6 @@ ss_case_upgrade_required() (
 	SS_API_RESPONSE="$SS_TMP_DIR/resolve-response.json"
 	SS_RESOLVED_SOURCES="$SS_TMP_DIR/resolved-sources.tsv"
 	SS_ARTIFACT_CACHE_STATE="$SS_TMP_DIR/artifact-sources.state"
-	ss_license_key='test-license'
 	ss_download_retry=3
 	ss_download_timeout=10
 	ss_max_blocklist_file_size_kb=1024
@@ -287,12 +484,14 @@ ss_case_upgrade_required() (
 	ss_status_add_error() { :; }
 	ss_status_add_warning() { :; }
 	log_info() { :; }
+	log_warn() { :; }
 	log_error() { :; }
 	log_ok() { :; }
 	command_exists() { return 1; }
 	sleep() { printf 'sleep\n' >>"$TMP_DIR/sleep"; }
 	# shellcheck disable=SC1091
 	. "$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+	ss_device_credential_token() { printf '%s\n' 'test-device-credential'; }
 	ss_write_resolve_payload() { printf '{}\n' >"$1"; }
 
 	printf '%s\n' 'HTTP error 426' >"$TMP_DIR/uclient.log"
@@ -442,4 +641,68 @@ shared.example'
 	ss_spec_assert_file_line "$STATUS" 'set health_artifact_download 0'
 	ss_spec_assert_file_line "$STATUS" 'error artifact_too_large'
 	ss_spec_assert_not_exists "$SS_ARTIFACT_CACHE_STATE"
+)
+
+# The official artifact is always downloaded by uclient, even if curl exists.
+# API POST remains on the curl 20-second policy independent of artifact size.
+ss_case_artifact_transport_policy() (
+	set -eu
+	TMP_DIR="$(ss_spec_tmpdir)"
+	trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+	mkdir -p "$TMP_DIR/bin"
+	cat >"$TMP_DIR/bin/uclient-fetch" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" > "$TRANSPORT_UCLIENT_ARGS"
+[ "$1" = -q ] || exit 12
+[ "$3" = -O ] || exit 13
+[ "$4" = "$TRANSPORT_OUTPUT" ] || exit 14
+[ "$5" = --timeout=30 ] || exit 15
+printf 'fixture-data' > "$TRANSPORT_OUTPUT"
+[ "${TRANSPORT_FAIL:-0}" = 0 ] || { echo 'SIGNED_URL_VALUE' >&2; exit 2; }
+SH
+	cat >"$TMP_DIR/bin/curl" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" > "$TRANSPORT_CURL_ARGS"
+if [ "${TRANSPORT_POST:-0}" = 1 ]; then
+ printf '{"ok":true}' > "$TRANSPORT_RESPONSE"
+ printf '200'
+ exit 0
+fi
+exit 97
+SH
+	chmod +x "$TMP_DIR/bin/uclient-fetch" "$TMP_DIR/bin/curl"
+	PATH="$TMP_DIR/bin:$PATH"
+	export PATH
+	TRANSPORT_UCLIENT_ARGS="$TMP_DIR/uclient.args"
+	TRANSPORT_CURL_ARGS="$TMP_DIR/curl.args"
+	TRANSPORT_OUTPUT="$TMP_DIR/artifact"
+	TRANSPORT_RESPONSE="$TMP_DIR/response"
+	export TRANSPORT_UCLIENT_ARGS TRANSPORT_CURL_ARGS TRANSPORT_OUTPUT TRANSPORT_RESPONSE
+	ss_download_timeout=30
+	command_exists() { command -v "$1" >/dev/null 2>&1; }
+	# shellcheck disable=SC1091
+	. "$SS_SPEC_ROOT/files/usr/lib/safeshield/blocklist.sh"
+	ss_http_get_file 'https://www.smartsafehub.com/private-token' "$TRANSPORT_OUTPUT"
+	ss_spec_assert_eq "$(cat "$TRANSPORT_OUTPUT")" 'fixture-data'
+	ss_spec_assert_file_contains "$TRANSPORT_UCLIENT_ARGS" '--timeout=30'
+	[ ! -f "$TRANSPORT_CURL_ARGS" ]
+	TRANSPORT_FAIL=1
+	export TRANSPORT_FAIL
+	if ss_http_get_file 'https://www.smartsafehub.com/private-token' "$TRANSPORT_OUTPUT" 2>"$TMP_DIR/error"; then
+		return 1
+	fi
+	[ ! -f "$TRANSPORT_OUTPUT" ]
+	! grep -Fq 'SIGNED_URL_VALUE' "$TMP_DIR/error"
+	! grep -Fq 'private-token' "$TMP_DIR/error"
+	if ss_http_get_file 'http://example.invalid/list' "$TRANSPORT_OUTPUT"; then
+		return 1
+	fi
+	TRANSPORT_POST=1
+	export TRANSPORT_POST
+	printf '{}' >"$TMP_DIR/body"
+	ss_http_post_json 'https://www.smartsafehub.com/api/v1/resolve' "$TMP_DIR/body" "$TRANSPORT_RESPONSE"
+	ss_spec_assert_file_contains "$TRANSPORT_CURL_ARGS" '--max-time 20'
+	ss_spec_assert_file_contains "$TRANSPORT_CURL_ARGS" '--max-redirs 0'
+	ss_spec_assert_file_contains "$TRANSPORT_CURL_ARGS" '--proto =https'
+	ss_spec_assert_file_contains "$TRANSPORT_CURL_ARGS" '--connect-timeout 20'
 )

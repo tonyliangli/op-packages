@@ -12,10 +12,10 @@ var callMptcpCheckTrace = rpc.declare({
 
 return view.extend({
 	load: function() {
-		return Promise.all([
-			uci.load('network'),
-			uci.load('openmptcprouter')
-		]);
+		// network only: the old openmptcprouter.<iface>.multipath copy is
+		// left out, the ACL does not grant that config (VPS password and
+		// token)
+		return uci.load('network');
 	},
 
 	render: function() {
@@ -23,8 +23,7 @@ return view.extend({
 		uci.sections('network', 'interface', function(s) {
 			var name = s['.name'];
 			if (name === 'loopback') return;
-			var multipath = s.multipath ||
-				uci.get('openmptcprouter', name, 'multipath') || 'off';
+			var multipath = s.multipath || 'off';
 			if (multipath !== 'off')
 				ifaces.push(name);
 		});

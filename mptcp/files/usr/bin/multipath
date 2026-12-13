@@ -7,7 +7,8 @@
 # Released under GPL 3 or later
 
 if [ -d "/proc/sys/net/mptcp" ]; then
-        if ([ -f /proc/sys/net/mptcp/mptcp_enabled ] && [ `cat /proc/sys/net/mptcp/mptcp_enabled` = 0 ]) || ([ -f /proc/sys/net/mptcp/enabled ] && [ `cat /proc/sys/net/mptcp/enabled` = 0 ]); then
+        # read, not `cat` in two subshells: this runs on every call
+        if { [ -f /proc/sys/net/mptcp/mptcp_enabled ] && read -r mptcp_enabled < /proc/sys/net/mptcp/mptcp_enabled && [ "$mptcp_enabled" = 0 ]; } || { [ -f /proc/sys/net/mptcp/enabled ] && read -r mptcp_enabled < /proc/sys/net/mptcp/enabled && [ "$mptcp_enabled" = 0 ]; }; then
                 echo "MPTCP is disabled!"
                 exit 1
         fi
@@ -15,6 +16,161 @@ else
         echo "Your device don't support multipath-TCP."
         exit 1
 fi
+
+# From an "ip mptcp endpoint show" listing ($1), set id_used when an endpoint
+# has the id $2 and id_holder to its device, and dev_ids to the endpoint ids
+# of device $3. Lines are "ADDR [port P] id ID [FLAGS...] [dev DEV]".
+endpoint_ids() {
+	local listing="$1" want="$2" dev="$3" ep_line ep_id ep_dev
+	id_used=""
+	id_holder=""
+	dev_ids=""
+	while IFS= read -r ep_line; do
+		ep_id=""
+		ep_dev=""
+		set -- $ep_line
+		while [ "$#" -gt 1 ]; do
+			case "$1" in
+				id) ep_id="$2" ;;
+				dev) ep_dev="$2" ;;
+			esac
+			shift
+		done
+		[ -n "$ep_id" ] || continue
+		[ "$ep_id" = "$want" ] && {
+			id_used=1
+			id_holder="$ep_dev"
+		}
+		[ -n "$dev" ] && [ "$ep_dev" = "$dev" ] && dev_ids="$dev_ids $ep_id"
+	done <<EOF
+$listing
+EOF
+}
+
+# Add an endpoint with the flags $@ for each global address ($IP) of $DEVICE.
+# The explicit id ($ENDPOINT_ID, the WAN's metric) goes to the first address,
+# the IPv4 one on a dual-stack WAN, the one the VPS pins a WAN by. Each
+# endpoint needs its own id: with the same one for all, the IPv6 add failed
+# ("Resource busy") and IPv6 was left out of MPTCP. The next addresses get
+# id+128 then id+192, above the WAN metrics so that they never take the id
+# of another WAN, and an address left without one is not added at all: an
+# id picked by the kernel would be one of those WAN ids.
+# When another device still holds the id of the first address, it is added
+# with an id picked by the kernel instead of failing on every tracker check,
+# and "multipath -i" tells the callers to fix it once the id is free.
+# The in-kernel path manager takes 8 endpoints at most (MPTCP_PM_ADDR_MAX;
+# beyond: "Result not representable"). Added WAN by WAN as they come up, the
+# extra IPv6 endpoints of the first WANs could take every slot and leave a
+# later WAN out of MPTCP, with nothing logged. When full, the first endpoint
+# of a WAN takes the slot of another WAN's extra one (id 128 and up), extra
+# endpoints only use a free slot, and a refused add is logged.
+MPTCP_ENDPOINTS_MAX=8
+
+# The id of the endpoint whose address is $2 in the listing $1. The address
+# is compared as the whole first field: "grep -F '1.2.3.4 '" also matched
+# 11.2.3.4, the endpoint of another WAN, which was then deleted.
+endpoint_id_of_addr() {
+	printf '%s\n' "$1" | awk -v a="$2" '$1 == a {
+		for (i = 2; i < NF; i++) if ($i == "id") { print $(i + 1); exit }
+	}'
+}
+
+# Whether the device $2 has an endpoint with an id below $3 in the listing $1
+_dev_has_lower_id() {
+	local listing="$1" dev="$2" below="$3" ep_line ep_id ep_dev
+	[ -n "$dev" ] || return 1
+	while IFS= read -r ep_line; do
+		ep_id=""
+		ep_dev=""
+		set -- $ep_line
+		while [ "$#" -gt 1 ]; do
+			case "$1" in
+				id) ep_id="$2" ;;
+				dev) ep_dev="$2" ;;
+			esac
+			shift
+		done
+		[ "$ep_dev" = "$dev" ] && [ -n "$ep_id" ] && [ "$ep_id" -lt "$below" ] && return 0
+	done <<EOF
+$listing
+EOF
+	return 1
+}
+
+# Return 0 when a slot is free, or was freed by removing the extra endpoint
+# with the highest id of another device. An id of 128 or more alone does not
+# make an extra endpoint: one the kernel picked (no id given, or the WAN's id
+# was held by another device) can be the only endpoint of a WAN, which was
+# then taken out of MPTCP. The device must keep an endpoint with a lower id.
+_free_endpoint_slot() {
+	local line ep_addr ep_id ep_dev victim_id="" victim_addr="" victim_dev="" count=0 listing
+	listing="$(ip mptcp endpoint show)"
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		count=$((count + 1))
+		set -- $line
+		ep_addr="$1"
+		ep_id=""
+		ep_dev=""
+		while [ "$#" -gt 1 ]; do
+			case "$1" in
+				id) ep_id="$2" ;;
+				dev) ep_dev="$2" ;;
+			esac
+			shift
+		done
+		[ -n "$ep_id" ] && [ "$ep_id" -ge 128 ] && [ "$ep_dev" != "$DEVICE" ] || continue
+		[ -z "$victim_id" ] || [ "$ep_id" -gt "$victim_id" ] || continue
+		_dev_has_lower_id "$listing" "$ep_dev" "$ep_id" || continue
+		victim_id="$ep_id"
+		victim_addr="$ep_addr"
+		victim_dev="$ep_dev"
+	done <<EOF
+$listing
+EOF
+	[ "$count" -lt "$MPTCP_ENDPOINTS_MAX" ] && return 0
+	[ -n "$victim_id" ] || return 1
+	ip mptcp endpoint delete id "$victim_id" >/dev/null 2>&1 || return 1
+	logger -t "MPTCP" "Endpoint limit ($MPTCP_ENDPOINTS_MAX) reached: $victim_addr of $victim_dev removed so that $DEVICE gets one"
+}
+
+add_endpoints() {
+	local addr addr_id err n=0
+	for addr in $IP; do
+		addr_id=""
+		if [ -n "$ENDPOINT_ID" ]; then
+			case "$n" in
+				0) addr_id="$ENDPOINT_ID" ;;
+				1) addr_id=$((ENDPOINT_ID + 128)) ;;
+				2) addr_id=$((ENDPOINT_ID + 192)) ;;
+				*) addr_id=256 ;;
+			esac
+			endpoint_ids "$endpoint" "$addr_id" "$DEVICE"
+			if [ -n "$id_used" ] && [ "$id_holder" != "$DEVICE" ]; then
+				logger -t "MPTCP" "Endpoint id $addr_id for $addr on $DEVICE is used by ${id_holder:-another endpoint}"
+				addr_id=256
+			fi
+			if [ "$addr_id" -gt 255 ]; then
+				if [ "$n" -gt 0 ]; then
+					logger -t "MPTCP" "No endpoint id left for $addr on $DEVICE, not added to MPTCP"
+					n=$((n + 1))
+					continue
+				fi
+				addr_id=""
+			fi
+		fi
+		if [ "$n" -eq 0 ]; then
+			_free_endpoint_slot
+		elif [ "$(ip mptcp endpoint show | grep -c .)" -ge "$MPTCP_ENDPOINTS_MAX" ]; then
+			logger -t "MPTCP" "Endpoint limit ($MPTCP_ENDPOINTS_MAX) reached: $addr on $DEVICE not added to MPTCP"
+			n=$((n + 1))
+			continue
+		fi
+		err="$(ip mptcp endpoint add "$addr" dev "$DEVICE" "$@" ${addr_id:+id "$addr_id"} 2>&1)" || \
+			logger -t "MPTCP" "Can't add endpoint $addr on $DEVICE: $err"
+		n=$((n + 1))
+	done
+}
 
 case $1 in
    "-h")
@@ -33,6 +189,7 @@ case $1 in
         echo "show MPTCP info: -m"
         if [ -f /proc/sys/net/mptcp/enabled ]; then
 		echo "verify MPTCP interface: -v device"
+		echo "check the endpoint id of an interface: -i device id"
         fi
         echo
         echo "Flag on the device, to enable/disable MPTCP for this interface. The backup-flag"
@@ -43,6 +200,8 @@ case $1 in
         echo "(0-255) to pass to 'ip mptcp endpoint add ... id <id>' instead of letting the"
         echo "kernel auto-assign one. Needed for a stable id per WAN across reconnects, e.g."
         echo "so a peer (VPS) can pin traffic to this WAN via the subflow's remote_id."
+        echo "It goes to the first address of the device, the next ones get id+128 and"
+        echo "id+192 (IPv6 on a dual-stack WAN)."
         echo
         exit 0 ;;
    "-c")
@@ -88,7 +247,10 @@ case $1 in
 	if [ -f /proc/net/mptcp_net/snmp ]; then
 	    cat /proc/net/mptcp_net/snmp
 	else
-	    nstat -z | grep -i mptcp
+	    # Absolute counters (-a), without touching nstat's history (-s):
+	    # plain "nstat -z" printed the delta since anyone's previous nstat
+	    # call and reset it, so two viewers zeroed each other's numbers.
+	    nstat -a -s -z | grep -i mptcp
 	fi
         exit 0 ;;
    "-v")
@@ -105,7 +267,7 @@ case $1 in
 		fi
         if [ -n "$IP" ] && [ -n "$endpoint" ]; then
             for i in $IP; do
-                ID=$(echo "${endpoint}" | grep -F "$i " | awk '{print $3}')
+                ID=$(endpoint_id_of_addr "${endpoint}" "$i")
                 [ -n "$ID" ] && break
             done
         fi
@@ -117,6 +279,22 @@ case $1 in
 		echo "NOK"
 		exit 1
 	fi
+	;;
+   "-i")
+	# Exit 1 when the endpoint of device $2 doesn't have the explicit id $3
+	# although no other endpoint holds it, so that recreating it gives that
+	# id back. An endpoint that kept an old id is never fixed by the mode
+	# checks of the callers, and it blocks the WAN that now has this id.
+	[ -f /proc/sys/net/mptcp/enabled ] || exit 0
+	case "$3" in
+		''|*[!0-9]*) exit 0 ;;
+	esac
+	[ "$3" -le 255 ] || exit 0
+	endpoint_ids "$(ip mptcp endpoint show)" "$3" "$2"
+	if [ -z "$dev_ids" ] || [ -n "$id_used" ]; then
+		exit 0
+	fi
+	exit 1
 	;;
    "")
         for ifpath in /sys/class/net/*; do
@@ -136,8 +314,6 @@ case "$ENDPOINT_ID" in
         ''|*[!0-9]*) ENDPOINT_ID="" ;;
         *) [ "$ENDPOINT_ID" -ge 0 ] 2>/dev/null && [ "$ENDPOINT_ID" -le 255 ] 2>/dev/null || ENDPOINT_ID="" ;;
 esac
-IDOPT=""
-[ -n "$ENDPOINT_ID" ] && IDOPT="id $ENDPOINT_ID"
 #FLAG_PATH=`find /sys/devices/ -path "*/net/$DEVICE/flags"`
 
 [ -e "/sys/class/net/$DEVICE/" ] || {
@@ -188,9 +364,32 @@ else
 		}
 	fi
 	if [ -n "$endpoint" ]; then
-        ID=$(echo "${endpoint}" | sort | grep -F "dev $DEVICE " | awk '{print $3}')
-        IFF=$(echo "${endpoint}" | sort | grep -F -m 1 "dev $DEVICE " | awk '{print $4; exit}')
-        IFF2=$(echo "${endpoint}" | sort | grep -F -m 1 "dev $DEVICE " | awk '{print $5; exit}')
+		# The ids of the device's endpoints, and the flags of its first
+		# endpoint in sorted order. A sort|grep|awk pipeline for each of the
+		# three cost 15 processes per call, and a status query runs for every
+		# device ("multipath" alone lists them all): one pass over the list
+		# gives the same values without any when the device has one endpoint.
+		ep_count=0
+		while IFS= read -r ep_line; do
+			case "$ep_line" in
+				*"dev $DEVICE "*)
+					ep_first="$ep_line"
+					ep_count=$((ep_count + 1))
+					;;
+			esac
+		done <<EOF
+$endpoint
+EOF
+		if [ "$ep_count" -gt 1 ]; then
+			ID=$(echo "${endpoint}" | sort | grep -F "dev $DEVICE " | awk '{print $3}')
+			ep_first=$(echo "${endpoint}" | sort | grep -F -m 1 "dev $DEVICE ")
+		fi
+		if [ "$ep_count" -gt 0 ]; then
+			read -r ep_addr ep_idkw ep_id IFF IFF2 ep_rest <<EOF
+$ep_first
+EOF
+			[ "$ep_count" -gt 1 ] || ID="$ep_id"
+		fi
 	fi
 	if [ -n "$TYPE" ]; then
 		#IP=$(ip a show $DEVICE | sed -En 's/127.0.0.1//;s/.*inet (addr:)?(([0-9]*\.){3}[0-9]*).*/\2/p')
@@ -204,12 +403,16 @@ else
 		fi
         if [ -z "$ID" ] && [ -n "$IP" ] && [ -n "$endpoint" ]; then
             for i in $IP; do
-                ID=$(echo "${endpoint}" | grep -F "$i " | awk '{print $3}')
+                ID=$(endpoint_id_of_addr "${endpoint}" "$i")
                 [ -n "$ID" ] && break
             done
         fi
 		[ -n "$endpoint" ] && RMID=$(echo "${endpoint}" | grep '::ffff' | awk '{ print $3 }')
-		[ -n "$RMID" ] && ip mptcp endpoint delete id $RMID >/dev/null 2>&1
+		# One id per call: "delete id 3 4" is a syntax error for ip, so
+		# with two such endpoints neither was removed
+		for i in $RMID; do
+			ip mptcp endpoint delete id $i >/dev/null 2>&1
+		done
 	fi
 	case $TYPE in
                 "off")
@@ -229,9 +432,7 @@ else
                                 ip mptcp endpoint delete id $i >/dev/null 2>&1
                             done
                         }
-                        for i in $IP; do
-                            ip mptcp endpoint add $i dev $DEVICE subflow fullmesh $IDOPT
-                        done
+                        add_endpoints subflow fullmesh
                         exit 0;;
                 "signal")
                         [ -z "$IP" ] && {
@@ -243,10 +444,8 @@ else
                                 ip mptcp endpoint delete id $i >/dev/null 2>&1
                             done
                         }
-                        for i in $IP; do
-                            #ip mptcp endpoint add $i dev $DEVICE signal subflow fullmesh
-                            ip mptcp endpoint add $i dev $DEVICE signal $IDOPT
-                        done
+                        #add_endpoints signal subflow fullmesh
+                        add_endpoints signal
                         exit 0;;
                 "backup")
                         [ -z "$IP" ] && {
@@ -258,9 +457,7 @@ else
                                 ip mptcp endpoint delete id $i >/dev/null 2>&1
                             done
                         }
-                        for i in $IP; do
-                            ip mptcp endpoint add $i dev $DEVICE subflow backup fullmesh $IDOPT
-                        done
+                        add_endpoints subflow backup fullmesh
                         exit 0;;
                 "")
                         case "$IFF" in

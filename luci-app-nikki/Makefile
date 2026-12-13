@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
-PKG_VERSION:=1.26.1
-PKG_RELEASE:=9
+PKG_VERSION:=1.27.0
+PKG_RELEASE:=12
 
 LUCI_TITLE:=LuCI Support for nikki
 LUCI_DEPENDS:=+luci-base +nikki

@@ -16,6 +16,8 @@
 /luci-app-webdavf
 /luci-app-baidupcs-web
 /luci-app-softether
+/luci-app-adguardhome/.official_*
+/luci-app-argon-config
 /subweb
 /wget
 /mt
@@ -52,7 +54,6 @@
 /v2ray-core
 /v2ray-geodata
 /k3screenctrl
-/v2raya
 /simpleproxy
 /speedtestc
 /srelay
@@ -63,3 +64,8 @@
 /fibocom_MHI
 /*zabbix*
 /scripts
+/pcat-manager
+/doc
+/docs
+/fonts
+/images

@@ -176,18 +176,19 @@ const DENY_ACTION_UNDERSCORE = new RegExp(
 	'(?:^|[^A-Za-z0-9])(?:' + DENY_CLASS_WORDS.join('|') + ')(?:[^A-Za-z0-9]|$)',
 	'i'
 );
-const NETFILTER_KV_GLUE = new RegExp(
-	'([^\\s])(?=(' + CLASSIFY_SPEC.glueKeys.join('|') + ')=)',
-	'g'
-);
+/* Stock fw4 zone log prefixes describe a zone verdict, without a named rule. */
+const FW4_ZONE_LOG_PREFIX =
+	/^((drop|reject) [A-Za-z0-9_.-]+ (in|out|forward)|drop [A-Za-z0-9_.-]+ invalid ct state):$/;
+const NETFILTER_KV_GLUE = new RegExp('(' + CLASSIFY_SPEC.glueKeys.join('|') + ')=');
 
 return baseclass.extend({
 	CLASSIFY_SPEC: CLASSIFY_SPEC,
 	validateClassifySpec: validateClassifySpec,
 
 	TCP_FLAG_TAIL:
-		/\b((?:SYN|ACK|FIN|RST|PSH|URG|ECE|CWR)(?:\s+(?:SYN|ACK|FIN|RST|PSH|URG|ECE|CWR))*)(?:\s+[A-Z][A-Z0-9_]*=[^\s]+)*\s*$/i,
+		/(?:^|\s)((?:SYN|ACK|FIN|RST|PSH|URG|ECE|CWR)(?:\s+(?:SYN|ACK|FIN|RST|PSH|URG|ECE|CWR))*)(?:\s+OPT\s+\([^)]*\))?\s*$/i,
 	NETFILTER_KV_GLUE: NETFILTER_KV_GLUE,
+	KV_SPAN: /\b[A-Z][A-Z0-9_]*=[^\s]+/g,
 
 	kvHas: function (msg, key) {
 		if (typeof key === 'string' && Object.prototype.hasOwnProperty.call(KV_HAS_PATTERNS, key)) {
@@ -207,7 +208,13 @@ return baseclass.extend({
 
 	normalizeNetfilterMessage: function (message) {
 		if (typeof message !== 'string') message = '';
-		return message.replace(this.NETFILTER_KV_GLUE, '$1 ');
+		const match = this.NETFILTER_KV_GLUE.exec(message);
+		if (!match) return message;
+		const idx = match.index;
+		if (idx === 0) return message;
+		const prev = message.charAt(idx - 1);
+		if (/\s/.test(prev)) return message;
+		return message.slice(0, idx) + ' ' + message.slice(idx);
 	},
 
 	parseKeyValueLog: function (message) {
@@ -216,13 +223,58 @@ return baseclass.extend({
 		const normalized = this.normalizeNetfilterMessage(message);
 		let match;
 
-		while ((match = re.exec(normalized)) !== null) out[match[1]] = match[2];
+		while ((match = re.exec(normalized)) !== null) {
+			if (out[match[1]] === undefined) out[match[1]] = match[2];
+		}
 
 		return out;
 	},
 
+	stripKvSpans: function (message) {
+		return String(message).replace(this.KV_SPAN, '');
+	},
+
+	isClassifyActionWord: function (token) {
+		const prefix = (token || '').toUpperCase();
+		const words = this.CLASSIFY_SPEC.actionWords;
+		for (let i = 0; i < words.length; i++) {
+			if (words[i] === prefix) return true;
+		}
+		return false;
+	},
+
+	messageForDetectAction: function (message) {
+		let msg = this.normalizeNetfilterMessage(message || '').trim();
+		const nativeTimestamp = /^\[\s*[\d.]+\]\s*/.test(msg);
+		msg = msg.replace(/^\[\s*[\d.]+\]\s*/, '');
+
+		/* A native multiword nft prefix is a name unless it starts with a verdict. */
+		if (nativeTimestamp) {
+			const nativePrefix = msg.match(
+				/^([A-Za-z0-9_.-]+)(?:[ \t]+[A-Za-z0-9_.-]+)+(?:[ \t]+|:+[ \t]*)(?=IN=|OUT=|SRC=|DST=|PROTO=)/
+			);
+			if (nativePrefix && !this.isClassifyActionWord(nativePrefix[1]))
+				return msg.slice(nativePrefix[0].length);
+		}
+
+		if (/^fw4:\s*/i.test(msg)) msg = msg.replace(/^fw4:\s*/i, '');
+
+		const beforeKv = msg.match(/^([A-Za-z0-9_.-]+)(?::|\s+)(?=IN=|OUT=|SRC=|DST=|PROTO=)/);
+		if (beforeKv && !this.isClassifyActionWord(beforeKv[1]))
+			return msg.slice(beforeKv[0].length);
+
+		const colon = msg.match(/^([A-Za-z0-9_.-]+):/);
+		if (colon) {
+			const tag = colon[1].toLowerCase();
+			if (tag !== 'kernel' && tag !== 'iptables' && !this.isClassifyActionWord(colon[1]))
+				return msg.slice(colon[0].length).replace(/^\s*/, '');
+		}
+
+		return msg;
+	},
+
 	detectAction: function (message) {
-		const m = message.match(this.ACTION_RE);
+		const m = this.stripKvSpans(this.messageForDetectAction(message)).match(this.ACTION_RE);
 		return m ? m[2].toUpperCase() : 'UNKNOWN';
 	},
 
@@ -296,9 +348,19 @@ return baseclass.extend({
 
 	parseRuleHint: function (message) {
 		let msg = this.normalizeNetfilterMessage(message || '').trim();
+		const nativeTimestamp = /^\[\s*[\d.]+\]\s*/.test(msg);
 		msg = msg.replace(/^\[\s*[\d.]+\]\s*/, '');
 
 		if (/^fw4:\s*/i.test(msg)) return 'fw4';
+
+		/* Native kernel timestamps can precede nft prefixes containing spaces. */
+		if (nativeTimestamp) {
+			const nativePrefix = msg.match(
+				/^([A-Za-z0-9_.-]+(?:[ \t]+[A-Za-z0-9_.-]+)+)(?:[ \t]+|:+[ \t]*)(?=IN=|OUT=|SRC=|DST=|PROTO=)/
+			);
+			if (nativePrefix)
+				return FW4_ZONE_LOG_PREFIX.test(nativePrefix[0].trim()) ? '' : nativePrefix[1];
+		}
 
 		const beforeKv = msg.match(/^([A-Za-z0-9_.-]+)(?::|\s+)(?=IN=|OUT=|SRC=|DST=|PROTO=)/);
 		if (beforeKv) return beforeKv[1];
@@ -320,18 +382,8 @@ return baseclass.extend({
 		return hint.replace(/-/g, ' ');
 	},
 
-	inferActionRaw: function (message, kv, actionRaw) {
+	inferActionRaw: function (_message, _kv, actionRaw) {
 		if (actionRaw && actionRaw !== 'UNKNOWN') return actionRaw;
-
-		const msg = this.normalizeNetfilterMessage(message || '');
-		const withoutKv = msg.replace(/\b[A-Z]+=[^\s]*/g, ' ');
-		if (this.DENY_ACTION.test(withoutKv) || this.DENY_ACTION_UNDERSCORE.test(withoutKv))
-			return 'UNKNOWN';
-
-		if (/^kernel:/i.test(msg.trim())) return 'UNKNOWN';
-
-		const hasTuple = !!(kv.IN || kv.OUT) && !!(kv.SRC || kv.DST || kv.PROTO);
-		if (hasTuple) return 'PASS';
 
 		return 'UNKNOWN';
 	},
@@ -340,7 +392,7 @@ return baseclass.extend({
 		if (kv.TCPFLAGS) return kv.TCPFLAGS;
 		if (kv.FLAGS) return kv.FLAGS;
 
-		const m = message.match(this.TCP_FLAG_TAIL);
+		const m = this.stripKvSpans(message).match(this.TCP_FLAG_TAIL);
 		if (!m) return '';
 
 		return m[1].trim().toUpperCase().replace(/\s+/g, ',');
@@ -354,7 +406,7 @@ return baseclass.extend({
 		return isFinite(n) ? n : null;
 	},
 
-	timestampUnix: function (entry) {
+	timestampUnix: function (entry, timeUnit) {
 		if (!entry || entry.time == null || entry.time === '') return null;
 
 		if (typeof entry.time === 'string' && /^\d{4}-\d{2}-\d{2}[T ]/.test(entry.time)) {
@@ -368,12 +420,12 @@ return baseclass.extend({
 		const n = Number(entry.time);
 		if (!isFinite(n)) return null;
 
-		const unix = Math.abs(n) > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+		const unix = Math.floor(timeUnit === 'ms' || Math.abs(n) > 1e12 ? n / 1000 : n);
 		return Math.abs(unix) <= this.MAX_DATE_SECONDS ? unix : null;
 	},
 
-	formatTimestampDisplay: function (entry) {
-		const unix = this.timestampUnix(entry);
+	formatTimestampDisplay: function (entry, timeUnit) {
+		const unix = this.timestampUnix(entry, timeUnit);
 		if (unix == null) return '';
 
 		return new Date(unix * 1000).toISOString();
@@ -507,11 +559,11 @@ return baseclass.extend({
 		};
 	},
 
-	normalizeEntry: function (entry) {
+	normalizeEntry: function (entry, timeUnit) {
 		const message = this.normalizeNetfilterMessage(entry.msg || '');
 		const kv = this.parseKeyValueLog(message);
-		const tsUnix = this.timestampUnix(entry);
-		const tsDisplay = this.formatTimestampDisplay(entry);
+		const tsUnix = this.timestampUnix(entry, timeUnit);
+		const tsDisplay = this.formatTimestampDisplay(entry, timeUnit);
 		const proto = (kv.PROTO || '').toUpperCase();
 		const actionRaw = this.inferActionRaw(message, kv, this.detectAction(message));
 		const action = this.normalizeAction(actionRaw);
@@ -571,13 +623,6 @@ return baseclass.extend({
 		if (!p.value) return val;
 
 		return p.negate ? p.value : '!' + p.value;
-	},
-
-	formatFilterChipLabel: function (field, val) {
-		const p = this.parseFilterValue(val);
-		if (!p.value) return '';
-
-		return _('%s: %s').format(field, val);
 	},
 
 	matchesTextField: function (haystack, spec) {

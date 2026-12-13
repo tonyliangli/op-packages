@@ -24,7 +24,7 @@ var CSS = [
   '.cl-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}',
   '.cl-card .lbl{font-size:11px;opacity:.55;margin:0}',
   '.cl-card-tools{display:flex;align-items:center;gap:6px}',
-  '.cl-icon-btn{border:0;background:transparent;padding:0;width:16px;height:16px;line-height:16px;font-size:13px;opacity:.55;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;color:inherit}',
+  '.cl-icon-btn{border:0;background:transparent;padding:0!important;margin-left:0;width:16px!important;height:16px!important;min-height:0!important;line-height:16px!important;font-size:13px;opacity:.55;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;color:inherit;text-transform:none;transform:none!important}',
   '.cl-icon-btn:hover{opacity:.9}',
   '.cl-icon-btn.is-loading{animation:cl-spin 1s linear infinite;pointer-events:none;opacity:.75}',
   '.cl-card .val{font-size:11px;font-weight:500;word-break:break-all}',
@@ -40,7 +40,10 @@ var CSS = [
     '.cl-badge-sync{background:rgba(128,128,128,.08);color:rgba(128,128,128,.92);border-color:rgba(128,128,128,.35)}',
     '.cl-service-tools{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}',
     '.cl-service-label{font-size:11px;font-weight:600;opacity:.62}',
-    '.cl-service-switch{position:relative;width:48px;height:26px;border:0;border-radius:999px;background:rgba(128,128,128,.22);padding:2px;box-shadow:none;cursor:pointer;transition:background .18s ease,opacity .18s ease}',
+    /* KuCAT 主题给所有 <button> 强加 width:auto!important / min-height:2.2rem!important /
+       text-transform:uppercase / hover translateY，会把 48×26 开关、16×16 图标按钮等精确
+       几何控件撑坏（宽塌、变竖条）；这里用 !important 固定几何并复位文本与位移。 */
+    '.cl-service-switch{position:relative;width:48px!important;height:26px!important;min-height:0!important;margin:0;padding:2px;border:0!important;border-radius:999px;background:rgba(128,128,128,.22);box-shadow:none!important;cursor:pointer;transition:background .18s ease,opacity .18s ease;text-transform:none;transform:none!important;line-height:1.4!important}',
     '.cl-service-switch .cl-service-knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:rgba(255,255,255,.94);box-shadow:0 1px 4px rgba(0,0,0,.18);transition:transform .18s ease,background .18s ease}',
     '.cl-service-switch.is-on{background:rgba(74,160,101,.52)}',
     '.cl-service-switch.is-on .cl-service-knob{transform:translateX(22px)}',
@@ -244,7 +247,7 @@ function clKernelUnlock() {
 
 return view.extend({
   _busy:      false,
-  _op:        null,   /* 'start' | 'stop' | 'restart' | null */
+  _op:        null,   /* 'start' | 'stop' | null */
   _opTimers:  null,   /* array of setTimeout IDs for cleanup */
   _accessRefreshing: false,
   _coreSwitchBusy: false,
@@ -310,6 +313,7 @@ return view.extend({
         tcp_mode: uci.get('clashoo', 'config', 'tcp_mode') || 'tun',
         udp_mode: uci.get('clashoo', 'config', 'udp_mode') || (uci.get('clashoo', 'config', 'tcp_mode') || 'tun'),
         stack: uci.get('clashoo', 'config', 'stack') || 'system',
+        enhanced_mode: uci.get('clashoo', 'config', 'enhanced_mode') || 'fake-ip',
         config: configName,
         local_ip: location.hostname,
         health_status: 'loading'
@@ -621,7 +625,7 @@ return view.extend({
           self._showCoreSwitchHint(_("Smart core not detected; updating the model will not install the core. Download the Smart build from the System page."));
           throw { soft: true };
         }
-        if (r && r.success === false && r.error === 'singbox_core_missing') {
+        if (r && r.success === false && (r.error === 'singbox_core_missing' || r.error === 'singbox_stable_missing' || r.error === 'singbox_alpha_missing')) {
           self._showCoreSwitchHint(_("sing-box core not detected; download sing-box from the System page"));
           throw { soft: true };
         }
@@ -872,11 +876,23 @@ return view.extend({
 
   _stackLabel: function (stack) {
     var s = String(stack || '').toLowerCase();
-    var map = { gvisor: 'gVisor', system: 'System', mixed: 'Mixed' };
+    var map = { gvisor: 'gVisor', system: 'System', mixed: 'Mixed', mips: 'Mips' };
     return map[s] || (stack ? String(stack) : 'System');
   },
 
   _tpModeRows: function (st) {
+    /* eBPF 内核自己接管（cgroup + packet_rewrite），不跑 TUN/Redirect，也不建 tun 设备 */
+    if (st && st.core_is_ebpf) {
+      return {
+        ebpf: true,
+        rows: [
+          { proto: 'TCP', mode: 'eBPF', suffix: _("Mode") },
+          { proto: 'UDP', mode: 'eBPF', suffix: _("Mode") },
+          { proto: _("Network Stack"), mode: _("Core-managed"), suffix: '' }
+        ]
+      };
+    }
+
     var tcpRaw = st.tcp_node || st.effective_tcp_mode || st.tcp_mode || uci.get('clashoo', 'config', 'tcp_mode') || 'off';
     var udpRaw = st.udp_node || st.effective_udp_mode || st.udp_mode || uci.get('clashoo', 'config', 'udp_mode') || tcpRaw;
     var stackRaw = st.stack_type || st.stack || uci.get('clashoo', 'config', 'stack') || 'system';
@@ -893,6 +909,8 @@ return view.extend({
 
   _isTpModeDegraded: function (st) {
     if (!st)
+      return false;
+    if (st.core_is_ebpf)
       return false;
 
     if (st.runtime_degraded)
@@ -915,6 +933,8 @@ return view.extend({
     });
     if (this._isTpModeDegraded(st))
       rows.push(E('div', { 'class': 'cl-check-updated cl-mode-degraded' }, _("Degraded")));
+    if (data.ebpf)
+      rows.push(E('div', { 'class': 'cl-check-updated cl-mode-degraded' }, _("eBPF core captures traffic itself; turn off Clashoo forwarding rules")));
 
     return E('div', { id: 'cl-tpmode', 'class': 'cl-mode-stack' }, rows);
   },
@@ -1558,16 +1578,21 @@ return view.extend({
     var tcpMode   = String(st.tcp_mode || '').toLowerCase();
     var udpMode   = String(st.udp_mode || tcpMode).toLowerCase();
     var stackMode = String(st.stack || '').toLowerCase();
+    var enhancedMode = String(st.enhanced_mode || 'fake-ip').toLowerCase();
     var tpMode    = 'custom';
 
-    if (tcpMode === 'tun' && udpMode === 'tun' && stackMode === 'mixed')
+    if (st.core_is_ebpf)
+      tpMode = 'ebpf';
+    else if (tcpMode === 'tun' && udpMode === 'tun' && stackMode === 'mixed')
       tpMode = 'tun-mixed';
     else if (tcpMode === 'tun' && udpMode === 'tun' && stackMode === 'gvisor')
       tpMode = 'tun-gvisor';
+    else if (tcpMode === 'tun' && udpMode === 'tun' && stackMode === 'mips')
+      tpMode = 'tun-mips';
     else if (tcpMode === 'tun' && udpMode === 'tun')
       tpMode = 'tun-system';
     else if (tcpMode === 'redirect' && udpMode === 'tproxy')
-      tpMode = 'fake-ip';
+      tpMode = enhancedMode === 'redir-host' ? 'redir-host' : 'fake-ip';
     var panelType = st.panel_type  || 'zashboard';
     var panelUrl  = this._dashboardUrl(st);
     var panels    = ['metacubexd', 'yacd', 'zashboard', 'razord'];
@@ -1578,7 +1603,9 @@ return view.extend({
           return E('option', { value: o[0], selected: o[0] === val ? '' : null, disabled: o[2] ? '' : null }, o[1]);
         }));
     };
-    var tpModeOptions = [['fake-ip','Fake-IP'],['tun-system','System'],['tun-gvisor','gVisor'],['tun-mixed','Mixed']];
+    var tpModeOptions = [['fake-ip','Fake-IP'],['redir-host','Redir-Host'],['tun-system','System'],['tun-gvisor','gVisor'],['tun-mixed','Mixed'],['tun-mips','Mips']];
+    if (tpMode === 'ebpf')
+      tpModeOptions.unshift(['ebpf', 'eBPF (' + _("core-managed") + ')', true]);
     if (tpMode === 'custom')
       tpModeOptions.unshift(['custom',_("Custom")]);
 
@@ -1635,6 +1662,7 @@ return view.extend({
             sel.disabled = true;
             self._op = 'mode';
             self._lastSt = self._lastSt || {};
+            self._lastSt.enhanced_mode = mode === 'redir-host' ? 'redir-host' : 'fake-ip';
             if (mode === 'tun-mixed') {
               self._lastSt.tcp_mode = 'tun';
               self._lastSt.udp_mode = 'tun';
@@ -1643,6 +1671,10 @@ return view.extend({
               self._lastSt.tcp_mode = 'tun';
               self._lastSt.udp_mode = 'tun';
               self._lastSt.stack = 'gvisor';
+            } else if (mode === 'tun-mips') {
+              self._lastSt.tcp_mode = 'tun';
+              self._lastSt.udp_mode = 'tun';
+              self._lastSt.stack = 'mips';
             } else if (mode === 'tun-system') {
               self._lastSt.tcp_mode = 'tun';
               self._lastSt.udp_mode = 'tun';
@@ -1784,10 +1816,12 @@ return view.extend({
            尤其是切换 tab 回到 overview 时缓存数据与首次 poll 数据通常一致 */
         var sig = JSON.stringify({
           running: st.running,
+          pid: st.pid,
           health: st.health_status,
           proxy_mode: st.proxy_mode,
           tcp_mode: st.tcp_mode,
           udp_mode: st.udp_mode,
+          enhanced_mode: st.enhanced_mode,
           stack: st.stack_type || st.stack,
           config: st.config,
           core_type: st.core_type,
@@ -1930,14 +1964,13 @@ return view.extend({
     return _("Health check in progress…");
   },
 
-  /* fn: fire-and-forget RPC + 秒速轮询直到状态到位 */
-  /* toggle switch instantly (optimistic), do not wait for RPC */
+  /* toggle switch instantly (optimistic), then poll until the operation takes effect */
   _svc: function (fn, opKey) {
     if (this._busy) return Promise.resolve();
 
     // preflight: refuse start when no profile selected.
     // backend select_config also defends but toast is slow, UI would flash.
-    if (opKey === 'start' || opKey === 'restart') {
+    if (opKey === 'start') {
       var st0 = this._lastSt || {};
       var hasConfig = !!(st0.config || st0.conf_path);
       if (!hasConfig) {
@@ -1954,7 +1987,7 @@ return view.extend({
     var btn = document.querySelector('.cl-service-switch');
     if (btn) {
       var running = btn.getAttribute('aria-pressed') === 'true';
-      var newRunning = opKey === 'start';
+      var newRunning = opKey !== 'stop';
       if (newRunning !== running) {
         btn.setAttribute('aria-pressed', newRunning ? 'true' : 'false');
         btn.className = 'cl-service-switch' + (newRunning ? ' is-on' : ' is-off');
@@ -1963,12 +1996,14 @@ return view.extend({
     }
 
     var maxWait = opKey === 'stop' ? 15000 : 35000;
-    fn().catch(function () {});   /* fire-and-forget */
-
     var started   = Date.now();
     var pollTimer = null;
+    var rpcDone = false;
+    var finished = false;
 
     function finish(finalMsg) {
+      if (finished) return;
+      finished = true;
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       if (finalMsg) self._showOpMsg(finalMsg);
       self._busy = false;
@@ -1976,19 +2011,32 @@ return view.extend({
       self._pollOverview(true);
     }
 
+    Promise.resolve().then(fn).then(function (r) {
+      if (!r || r.success !== true)
+        throw new Error((r && (r.message || r.error)) || 'RPC failed');
+      rpcDone = true;
+    }).catch(function (e) {
+      ui.addNotification(null, E('p', _("Operation failed: ") + (e.message || e)), 'error');
+      finish(null);
+    });
+
     function pollOnce() {
+      if (finished) return;
       L.resolveDefault(clashoo.status(), {}).then(function (st) {
+        if (finished) return;
         st = st || {};
         var elapsed = Date.now() - started;
         if (opKey === 'stop') {
-          if (st.running === false)          return finish(_("Stopped") + ' ⚪');
+          if (rpcDone && st.running === false) return finish(_("Stopped") + ' ⚪');
         } else {
-          if (st.running === true)           return finish(_("Running 🟢"));
-          if (st.health_status === 'fail')   return finish(null);
+          if (rpcDone && st.health_status === 'fail') return finish(null);
+          if (rpcDone && st.running === true)
+            return finish(_("Running 🟢"));
         }
         if (elapsed >= maxWait) return finish(null);
         pollTimer = setTimeout(pollOnce, 500);
       }).catch(function () {
+        if (finished) return;
         if (Date.now() - started < maxWait) pollTimer = setTimeout(pollOnce, 500);
         else finish(null);
       });
@@ -1996,9 +2044,8 @@ return view.extend({
     pollTimer = setTimeout(pollOnce, 100);
   },
 
-  _start:   function () { return this._svc(function () { return clashoo.start(); },   'start'); },
-  _stop:    function () { return this._svc(function () { return clashoo.stop();  },   'stop'); },
-  _restart: function () { return this._svc(function () { return clashoo.restart(); }, 'restart'); },
+  _start: function () { return this._svc(function () { return clashoo.start(); }, 'start'); },
+  _stop:  function () { return this._svc(function () { return clashoo.stop();  }, 'stop'); },
 
   _updSubs: function (ev) {
     var btn = ev && ev.target;

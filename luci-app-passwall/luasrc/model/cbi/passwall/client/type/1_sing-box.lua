@@ -33,9 +33,9 @@ local ss_method_old_list = {
 
 local security_list = { "none", "auto", "aes-128-gcm", "chacha20-poly1305", "zero" }
 
-local singbox_tags = luci.sys.exec(singbox_bin .. " version  | grep 'Tags:' | awk '{print $2}'")
+local singbox_tags = api.get_singbox_tags()
 
-local singbox_version = api.get_app_version("sing-box"):match("[^v]+")
+local singbox_version = (api.get_app_version("sing-box") or ""):match("[^v]+") or ""
 local version_ge_1_14_0 = api.compare_versions(singbox_version, ">=", "1.14.0")
 local version_ge_1_15_0 = api.compare_versions(singbox_version, ">=", "1.15.0")
 
@@ -138,7 +138,7 @@ if load_urltest_options then -- [[ URLTest Start ]]
 	o:value("https://connect.rom.miui.com/generate_204", "MIUI (CN)")
 	o:value("https://connectivitycheck.platform.hicloud.com/generate_204", "HiCloud (CN)")
 	o:value("https://wifi.vivo.com.cn/generate_204", "VIVO (CN)")
-	o.default = o.keylist[3]
+	o.default = "https://www.gstatic.com/generate_204"
 	o.description = translate("The URL used to detect the connection status.")
 
 	o = s:option(Value, "urltest_interval", translate("Test interval"))
@@ -167,7 +167,7 @@ if load_urltest_options then -- [[ URLTest Start ]]
 	o = s:option(Flag, "urltest_interrupt_exist_connections", translate("Interrupt existing connections"))
 	o:depends({ protocol = "_urltest" })
 	o.default = "0"
-	o.description = translate("Interrupt existing connections when the selected outbound has changed.") 
+	o.description = translate("Interrupt existing connections when the selected outbound has changed.")
 end -- [[ URLTest End ]]
 
 if load_iface_options then -- [[ 自定义接口 Start ]]
@@ -462,14 +462,14 @@ if singbox_tags:find("with_quic") then
 	o = s:option(Value, "hysteria2_down_mbps", translate("Max download Mbps"))
 	o:depends({ protocol = "hysteria2" })
 
-	o = s:option(Value, "hysteria2_stream_recv_win", translate("QUIC stream receive window"))
-	o.datatype = "uinteger"
-	o.placeholder = "8388608"
+	o = s:option(Value, "hysteria2_stream_recv_win", translate("QUIC stream receive window") .. " (MB)")
+	o.datatype = "range(1,1000)"
+	o.placeholder = "8"
 	o:depends({ protocol = "hysteria2" })
 
-	o = s:option(Value, "hysteria2_conn_recv_win", translate("QUIC connection receive window"))
-	o.datatype = "uinteger"
-	o.placeholder = "20971520"
+	o = s:option(Value, "hysteria2_conn_recv_win", translate("QUIC connection receive window") .. " (MB)")
+	o.datatype = "range(1,1000)"
+	o.placeholder = "20"
 	o:depends({ protocol = "hysteria2" })
 
 	o = s:option(Value, "hysteria2_idle_timeout", translate("Idle Timeout"), translate("Units:seconds") .. " (4~120)")
@@ -483,6 +483,13 @@ if singbox_tags:find("with_quic") then
 	o = s:option(Flag, "hysteria2_disable_mtu_discovery", translate("Disable MTU detection"))
 	o.default = "0"
 	o:depends({ protocol = "hysteria2"})
+
+	if version_ge_1_14_0 then
+		o = s:option(Flag, "hysteria2_disable_chrome_parrot", translate("Disable Chrome QUIC Parrot"),
+			translate("Sing-Box 1.14+ mimics Chrome QUIC handshake by default, which fails against servers using Ed25519 TLS certificates. Enable this option if handshake fails on Ed25519 servers."))
+		o.default = "0"
+		o:depends({ protocol = "hysteria2" })
+	end
 end
 
 -- [[ SSH config start ]] --
@@ -706,6 +713,10 @@ if singbox_tags:find("with_wireguard") then
 
 	o = s:option(Value, "wireguard_reserved", translate("Reserved"), translate("Decimal numbers separated by \",\" or Base64-encoded strings."))
 	o:depends({ protocol = "wireguard" })
+
+	o = s:option(Value, "wireguard_keepAlive", translate("Keep Alive"))
+	o.default = "0"
+	o:depends({ protocol = "wireguard" })
 end
 
 -- [[ TCP部分（模拟） ]]--
@@ -793,14 +804,14 @@ o:depends({ protocol = "naive" })
 o:depends({ protocol = "masque" })
 
 -- [[ Mux ]]--
-o = s:option(Flag, "mux", translate("Mux"))
+o = s:option(Flag, "mux", translate("Multiplex") .. " (Mux)")
 o.rmempty = false
 o:depends({ protocol = "vmess" })
 o:depends({ protocol = "vless", flow = "" })
 o:depends({ protocol = "shadowsocks", uot = "" })
 o:depends({ protocol = "trojan" })
 
-o = s:option(ListValue, "mux_type", translate("Mux"))
+o = s:option(ListValue, "mux_type", translate("Mux protocol"))
 o:value("smux")
 o:value("yamux")
 o:value("h2mux")

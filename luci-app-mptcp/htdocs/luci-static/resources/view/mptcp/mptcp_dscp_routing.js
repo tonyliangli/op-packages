@@ -1,6 +1,7 @@
 'use strict';
 'require form';
 'require uci';
+'require rpc';
 
 /*
  * Copyright (C) 2026 Ycarus (Yannick Chabanois) <contact@openmptcprouter.com> for OpenMPTCProuter
@@ -33,6 +34,13 @@ var DSCP_CLASSES = [
 	['af43', 'AF43 (38)'],
 	['ef',  _('EF (46) - Voice')]
 ];
+
+// mqvpn's state through rpcd: the ACL does not grant the mqvpn config (PSK)
+var callMqvpnState = rpc.declare({
+	object: 'luci.mptcp',
+	method: 'mqvpn_state',
+	expect: { '': {} }
+});
 
 // Same WAN filter as this app's own mptcp.js "Interfaces Settings"
 // section: excludes the pseudo-interfaces that are never a real WAN.
@@ -76,21 +84,22 @@ return L.view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('network'),
-			// mqvpn may not be installed at all -- resolve to null instead
-			// of rejecting the whole page's load() in that case.
-			L.resolveDefault(uci.load('mqvpn'), null)
+			// mqvpn may not be installed at all -- resolve to "disabled"
+			// instead of rejecting the whole page's load() in that case.
+			L.resolveDefault(callMqvpnState(), {})
 		]);
 	},
 
-	render: function() {
+	render: function(data) {
 		var m, s, o;
+		var mqvpn = (data && data[1]) || {};
 
 		var mptcpScheduler = normalizeSchedulerValue(uci.get('network', 'globals', 'mptcp_scheduler'));
 		var mptcpHasDscpScheduler = (mptcpScheduler === 'bpf_dscp');
-		var mptcpHasWeightScheduler = (mptcpScheduler === 'bpf_weight' || mptcpScheduler === 'bpf_weight_rr' || mptcpScheduler === 'bpf_burstweight');
+		var mptcpHasWeightScheduler = (mptcpScheduler === 'bpf_weight' || mptcpScheduler === 'bpf_weight_rr' || mptcpScheduler === 'bpf_burstweight' || mptcpScheduler === 'bpf_overflow');
 
-		var mqvpnEnabled = (uci.get('mqvpn', 'settings', 'enable') === '1');
-		var mqvpnScheduler = uci.get('mqvpn', 'multipath', 'scheduler');
+		var mqvpnEnabled = (mqvpn.enabled === true);
+		var mqvpnScheduler = mqvpn.scheduler;
 		// mqvpn has no scheduler value dedicated to DSCP the way MPTCP has
 		// bpf_dscp -- 007-mqvpn-dscp pushes the DSCP mask unconditionally
 		// whenever mqvpn is enabled, regardless of which scheduler is
@@ -106,17 +115,17 @@ return L.view.extend({
 		var showWeight = mptcpHasWeightScheduler || mqvpnHasWeightScheduler;
 
 		m = new form.Map('network', _('DSCP / Weight Routing'),
-			_('Choose which WAN carries each DSCP-tagged traffic class -- for the MPTCP bpf_dscp scheduler and for mqvpn -- and review the per-WAN weight used by the *weight schedulers on both. This page only edits the pins/weights; pick the scheduler that actually uses them on the MPTCP and MQVPN pages themselves.'));
+			_('Choose which WAN carries each DSCP-tagged traffic class -- for the MPTCP bpf_dscp scheduler and for mqvpn -- and review the per-WAN weight used by the weight schedulers on both. This page only edits the pins/weights; pick the scheduler that actually uses them on the MPTCP and MQVPN pages themselves.'));
 
 		if (!showDscp && !showWeight) {
-			m.description += '<br /><br />' + _('Nothing to show yet: no DSCP scheduler (bpf_dscp) or weight scheduler (bpf_weight/bpf_weight_rr/bpf_burstweight, or mqvpn’s Weighted RTT/Weighted Round Robin) is currently selected on the MPTCP or MQVPN pages.');
+			m.description += '<br /><br />' + _('Nothing to show yet: no DSCP scheduler (bpf_dscp) or weight scheduler (bpf_weight/bpf_weight_rr/bpf_burstweight/bpf_overflow, or mqvpn’s Weighted RTT/Weighted Round Robin) is currently selected on the MPTCP or MQVPN pages.');
 			return m.render();
 		}
 
 		// Same option as luci-app-mptcp's main MPTCP page -- one uci value,
 		// editable from either page. The Download column below only has an
 		// effect while this is enabled (it's what gets pushed to the
-		// gateway as dscp_remote_id); showing it while sync is off would be
+		// gateway as dscp_remote_ids); showing it while sync is off would be
 		// a dead control, so its visibility is decided from this option's
 		// *persisted* value at page load, not live -- toggling the box
 		// below needs Save & Apply, then a reload of this page, before the
@@ -149,7 +158,7 @@ return L.view.extend({
 
 			if (vpsSyncEnabled) {
 				o = s.option(form.ListValue, 'download_interface', _('Download interface'),
-					_('Gateway (VPS) → router. Only takes effect for MPTCP’s bpf_dscp scheduler (pins the VPS’s own send-side choice via dscp_remote_id) and can be a different WAN than Upload.') + ' ' +
+					_('Gateway (VPS) → router. Only takes effect for MPTCP’s bpf_dscp scheduler (pins the VPS’s own send-side choice to the subflows of every address of that WAN, IPv4 and IPv6, via dscp_remote_ids) and can be a different WAN than Upload.') + ' ' +
 					_('Leave empty to just mirror this row’s Upload interface to the gateway instead -- the same "download always follows upload" behavior mqvpn already has built in natively.') + ' ' +
 					_('mqvpn has no equivalent: its downlink always mirrors whichever WAN carries the class on upload, so this field has no effect on mqvpn.'));
 				o.load = function(section_id) {
@@ -161,7 +170,7 @@ return L.view.extend({
 
 		if (showWeight) {
 			s = m.section(form.TypedSection, 'interface', _('WAN weight'),
-				_('Used by the *weight MPTCP schedulers (bpf_weight/bpf_weight_rr) and by mqvpn’s "Weighted RTT"/"Weighted Round Robin" schedulers -- same value, applies to both upload and download (mirrored to the gateway automatically). Unlike the DSCP pins above, weight is a single value per WAN, not per traffic class.') + ' ' +
+				_('Used by the weight MPTCP schedulers (bpf_weight/bpf_weight_rr/bpf_overflow) and by mqvpn’s "Weighted RTT"/"Weighted Round Robin" schedulers -- same value, applies to both upload and download (mirrored to the gateway automatically). Unlike the DSCP pins above, weight is a single value per WAN, not per traffic class.') + ' ' +
 				_('Only WANs with Multipath TCP enabled (the “Multipath TCP” option on the MPTCP page’s Interfaces Settings) are listed below.'));
 			s.filter = function(section) {
 				return isEligibleIface(section) && isMultipathEnabledIface(section);
@@ -169,9 +178,26 @@ return L.view.extend({
 
 			o = s.option(form.Value, 'multipath_weight', _('Weight'),
 				_('A weight >100 makes a WAN more attractive, a weight <100 makes it less attractive. Max 256.'));
-			o.datatype = 'uinteger';
-			o.rmempty = false;
-			o.default = 100;
+			// 1 to 256, as "ip route" takes it: the schedulers read 0 as no
+			// weight (neutral 100) and add the weight to a signed counter
+			o.datatype = 'and(uinteger,range(1,256))';
+			// a placeholder, not a default: a default made every Save write
+			// multipath_weight='100' on each WAN that had none (unset is 100)
+			o.placeholder = '100';
+			o.rmempty = true;
+			// A weight stored out of range (0, 300) failed the datatype
+			// and blocked every save: shown as 040-multipath-weight reads
+			// it (not a number: unset, 0: 1, over 256: 256). A save that
+			// doesn't change the field leaves a number unwritten
+			o.cfgvalue = function(section_id) {
+				var value = uci.get('network', section_id, 'multipath_weight');
+				if (value == null || value === '')
+					return value;
+				if (!/^[0-9]+$/.test(value))
+					return null;
+				value = +value;
+				return String(value < 1 ? 1 : (value > 256 ? 256 : value));
+			};
 		}
 
 		return m.render();

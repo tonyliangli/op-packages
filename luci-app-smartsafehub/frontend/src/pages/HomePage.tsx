@@ -1,3 +1,4 @@
+import { SectionHeading } from '../components/SectionHeading';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 
@@ -6,10 +7,12 @@ import {
   CheckCircleIcon,
   ClockIcon,
   DevicesIcon,
+  DatabaseIcon,
   GlobeIcon,
   MemoryIcon,
   RouterIcon,
   ShieldIcon,
+  UserIcon,
   UpdateIcon,
 } from '../components/Icons';
 import { ActivityLoadState, ActivityTimeline } from '../components/ActivityTimeline';
@@ -24,6 +27,7 @@ import type { SafeShieldStatistics, SafeShieldStatus } from '../types/safeshield
 import type { SmartSafeHubStatus } from '../types/status';
 import type { SoftwareUpdateStatus } from '../types/updates';
 import { isSoftwareUpdateCheckStale } from '../utils/softwareUpdates';
+import { summarizeAppsStorage } from '../utils/appsStorage';
 import {
   formatBootTime,
   formatBytes,
@@ -35,7 +39,11 @@ import {
   getMemoryUsage,
 } from '../app/format';
 
+// Keep the dashboard ring geometry identical to AppsStorageCard (96px SVG, r=39).
+const DISK_RING_CIRCUMFERENCE = 2 * Math.PI * 39;
+
 interface HomePageProps {
+  accountRegistered: boolean | null;
   activity: ActivityHistory | null;
   activityError: string | null;
   activityLoading: boolean;
@@ -156,35 +164,6 @@ function OverviewCard({
   }
 
   return <article class={className}>{content}</article>;
-}
-
-function SectionHeading({
-  action,
-  description,
-  eyebrow,
-  id,
-  title,
-}: {
-  action?: ComponentChildren;
-  description: string;
-  eyebrow: string;
-  id: string;
-  title: string;
-}) {
-  return (
-    <div class="mb-4 min-w-0">
-      <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.18em] text-teal-700">
-        {eyebrow}
-      </p>
-      <div class="mt-2 flex min-w-0 items-center justify-between gap-3">
-        <h2 class="m-0 min-w-0 text-xl font-black tracking-tight text-slate-950" id={id}>
-          {title}
-        </h2>
-        {action ? <div class="shrink-0">{action}</div> : null}
-      </div>
-      <p class="mt-2 mb-0 text-sm leading-6 text-slate-500">{description}</p>
-    </div>
-  );
 }
 
 const RELATIVE_TIME_TICK_MS = 60_000;
@@ -471,7 +450,7 @@ function safeShieldOverview(
     };
   }
 
-  const plan = data.license.plan?.trim();
+  const plan = data.entitlement.plan?.trim();
   const ruleDetail =
     data.blocklist.validLineCount > 0
       ? `${formatNumber(data.blocklist.validLineCount)}개 차단 규칙`
@@ -485,6 +464,7 @@ function safeShieldOverview(
 }
 
 export function HomePage({
+  accountRegistered,
   activity,
   activityError,
   activityLoading,
@@ -526,11 +506,11 @@ export function HomePage({
     return () => window.clearInterval(timer);
   }, []);
 
-  if (loading) {
+  if (loading && !data) {
     return <LoadingPanel />;
   }
 
-  if (error) {
+  if (error && !data) {
     return <ErrorPanel message={error} onRetry={onRetry} />;
   }
 
@@ -539,6 +519,8 @@ export function HomePage({
   }
 
   const memoryPercent = memory ? Math.round(memory.percent) : 0;
+  const disk = summarizeAppsStorage(data.runtime.storage);
+  const diskAvailableArc = disk ? (disk.availableRatio * DISK_RING_CIRCUMFERENCE).toFixed(2) : '0';
   const safeShieldSummary = safeShieldOverview(
     safeshield,
     safeshieldLoading,
@@ -740,6 +722,27 @@ export function HomePage({
             value={updateValue}
           />
         </div>
+        {accountRegistered === false ? (
+          <div class="ssh-dashboard-account-banner mt-4 flex flex-col gap-4 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5" role="status">
+            <div class="flex min-w-0 items-start gap-3">
+              <span class="ssh-dashboard-account-banner-icon grid size-10 shrink-0 place-items-center rounded-xl" aria-hidden="true">
+                <UserIcon class="size-5" />
+              </span>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="ssh-dashboard-account-banner-title m-0 font-bold">SmartSafeHub 계정을 연결해 주세요</p>
+                  <span class="ssh-dashboard-account-banner-badge rounded-full px-2 py-0.5 text-[0.7rem] font-bold">연결 필요</span>
+                </div>
+                <p class="ssh-dashboard-account-banner-description mt-1 mb-0 text-sm leading-relaxed">
+                  계정을 연결하면 웹사이트에서 기기를 관리하고 구독 정보를 확인할 수 있습니다. DNS 보호는 연결하지 않아도 계속 작동합니다.
+                </p>
+              </div>
+            </div>
+            <a href="#account" class="ssh-dashboard-account-banner-action inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold no-underline transition-colors focus-visible:outline-2 focus-visible:outline-offset-2">
+              계정 연결하기 →
+            </a>
+          </div>
+        ) : null}
       </section>
 
       <section aria-labelledby="dashboard-activity-title">
@@ -861,7 +864,7 @@ export function HomePage({
 
       <section aria-labelledby="dashboard-system-title">
         <SectionHeading
-          description="메모리, 시스템 부하와 장치 정보를 빠르게 점검합니다."
+          description="메모리, 디스크, 시스템 부하와 장치 정보를 빠르게 점검합니다."
           eyebrow="System"
           id="dashboard-system-title"
           title="시스템 상태"
@@ -889,57 +892,97 @@ export function HomePage({
               </span>
             </div>
 
-            <div class="mt-5 grid gap-3 sm:grid-cols-3">
-              <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div class="mt-5 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div class="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
                 <div class="flex items-center gap-2 text-slate-500">
                   <MemoryIcon class="size-4" />
                   <span class="text-xs font-extrabold">메모리</span>
                 </div>
-                <p class="mt-2 mb-0 text-xl font-black text-slate-950">{memoryPercent}%</p>
-                <p class="mt-1 mb-0 text-xs font-semibold text-slate-500">
-                  {memory ? formatBytes(memory.used) : '-'} /{' '}
-                  {formatBytes(data.runtime.memory.total)}
-                </p>
-                <div
-                  aria-label={`메모리 사용률 ${memoryPercent}%`}
-                  class="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200"
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={memoryPercent}
-                >
+                <div class="flex min-h-0 flex-1 flex-col justify-center py-1">
+                  <p class="mt-2 mb-0 text-xl font-black text-slate-950">{memoryPercent}%</p>
+                  <p class="mt-1 mb-0 text-xs font-semibold text-slate-500">
+                    {memory ? formatBytes(memory.used) : '-'} /{' '}
+                    {formatBytes(data.runtime.memory.total)}
+                  </p>
                   <div
-                    class={`h-full rounded-full transition-[width] duration-300 ${
-                      memoryPercent >= 90 ? 'bg-amber-500' : 'bg-teal-600'
-                    }`}
-                    style={{ width: `${Math.min(100, memoryPercent)}%` }}
-                  />
+                    aria-label={`메모리 사용률 ${memoryPercent}%`}
+                    class="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={memoryPercent}
+                  >
+                    <div
+                      class={`h-full rounded-full transition-[width] duration-300 ${
+                        memoryPercent >= 90 ? 'bg-amber-500' : 'bg-teal-600'
+                      }`}
+                      style={{ width: `${Math.min(100, memoryPercent)}%` }}
+                    />
+                  </div>
                 </div>
               </div>
-              <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div class="ssh-dashboard-storage-card flex min-w-0 flex-col rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4" data-level={disk?.level ?? 'unavailable'}>
+                <div class="flex items-center gap-2 text-slate-500">
+                  <DatabaseIcon class="size-4" />
+                  <span class="text-xs font-extrabold">디스크</span>
+                </div>
+                <div
+                  class="mt-1 flex justify-center"
+                  role="img"
+                  aria-label={disk
+                    ? `디스크 여유 공간 ${disk.availablePercent}%, ${disk.availableText} 남음, 사용 ${disk.usedText} / 전체 ${disk.totalText}`
+                    : '디스크 저장 공간 확인 불가'}
+                >
+                  <div class="ssh-apps-storage-ring relative grid size-[76px] shrink-0 place-items-center" data-level={disk?.level ?? 'unavailable'}>
+                    <svg aria-hidden="true" class="size-[76px]" viewBox="0 0 96 96">
+                      <circle class="ssh-apps-storage-track" cx="48" cy="48" r="39" />
+                      {disk && disk.availableRatio > 0 ? (
+                        <circle class="ssh-apps-storage-free" cx="48" cy="48" r="39"
+                          stroke-dasharray={`${diskAvailableArc} ${DISK_RING_CIRCUMFERENCE.toFixed(2)}`} />
+                      ) : null}
+                    </svg>
+                    <div class="absolute inset-0 flex items-center justify-center text-center">
+                      <strong class="text-base leading-none font-black text-slate-950">{disk ? `${disk.availablePercent}%` : '—'}</strong>
+                    </div>
+                  </div>
+                </div>
+                <p class="ssh-apps-storage-available mt-1 mb-0 text-center text-xs font-extrabold text-teal-700">
+                  {disk ? `${disk.availableText} 남음` : '저장 공간 확인 불가'}
+                </p>
+                {disk ? (
+                  <p class="mt-1 mb-0 text-center text-[11px] leading-4 font-semibold text-slate-500" title="앱 설치 가능 공간을 기준으로 계산하며 파일시스템 예약 공간이 사용량에 포함될 수 있습니다.">
+                    사용 {disk.usedText} / 전체 {disk.totalText}
+                  </p>
+                ) : null}
+              </div>
+              <div class="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
                 <div class="flex items-center gap-2 text-slate-500">
                   <RouterIcon class="size-4" />
                   <span class="text-xs font-extrabold">시스템 부하</span>
                 </div>
-                <p class="mt-2 mb-0 text-xl font-black text-slate-950">
-                  {formatLoadAverage(data.runtime.load[0])}
-                </p>
-                <p class="mt-1 mb-0 text-xs font-semibold text-slate-500">
-                  5분 {formatLoadAverage(data.runtime.load[1])} · 15분{' '}
-                  {formatLoadAverage(data.runtime.load[2])}
-                </p>
+                <div class="flex min-h-0 flex-1 flex-col justify-center py-1">
+                  <p class="mt-2 mb-0 text-xl font-black text-slate-950">
+                    {formatLoadAverage(data.runtime.load[0])}
+                  </p>
+                  <p class="mt-1 mb-0 text-xs font-semibold text-slate-500">
+                    5분 {formatLoadAverage(data.runtime.load[1])} · 15분{' '}
+                    {formatLoadAverage(data.runtime.load[2])}
+                  </p>
+                </div>
               </div>
-              <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div class="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
                 <div class="flex items-center gap-2 text-slate-500">
                   <ClockIcon class="size-4" />
                   <span class="text-xs font-extrabold">실행 시간</span>
                 </div>
-                <p class="mt-2 mb-0 text-xl font-black text-slate-950">
-                  {formatUptime(data.runtime.uptime)}
-                </p>
-                <p class="mt-1 mb-0 text-xs font-semibold text-slate-500">
-                  부팅 {formatBootTime(data.runtime.localtime, data.runtime.uptime)}
-                </p>
+                <div class="flex min-h-0 flex-1 flex-col justify-center py-1">
+                  <p class="mt-2 mb-0 text-xl font-black text-slate-950">
+                    {formatUptime(data.runtime.uptime)}
+                  </p>
+                  <p class="mt-1 mb-0 text-xs font-semibold text-slate-500">
+                    부팅 {formatBootTime(data.runtime.localtime, data.runtime.uptime)}
+                  </p>
+                </div>
               </div>
             </div>
 

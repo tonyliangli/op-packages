@@ -10,13 +10,14 @@ ASSET_JS="$ROOT_DIR/root/www/luci-static/smartsafehub/app.js"
 ASSET_CSS="$ROOT_DIR/root/www/luci-static/smartsafehub/app.css"
 SOURCE_CSS="$ROOT_DIR/frontend/src/styles/app.css"
 ACTIONS="$ROOT_DIR/frontend/src/hooks/useSafeShieldActions.ts"
+API="$ROOT_DIR/frontend/src/api/safeshield.ts"
 
 fail() {
 	echo "FAIL: $*" >&2
 	exit 1
 }
 
-for file in "$PAGE" "$PANEL" "$NAVIGATION" "$ACTIONS" "$ASSET_JS" "$ASSET_CSS" "$SOURCE_CSS"; do
+for file in "$PAGE" "$PANEL" "$NAVIGATION" "$ACTIONS" "$API" "$ASSET_JS" "$ASSET_CSS" "$SOURCE_CSS"; do
 	[ -f "$file" ] || fail "missing SafeShield product UI source: ${file#$ROOT_DIR/}"
 done
 
@@ -26,35 +27,52 @@ grep -Fq 'eyebrow="Protection details"' "$PAGE" || \
 	fail 'SafeShield page must provide a dedicated protection details section'
 grep -Fq 'title="보호 구성"' "$PAGE" || \
 	fail 'SafeShield page must group runtime, blocklist, refresh and health details'
-grep -Fq 'eyebrow="Settings"' "$PAGE" || \
-	fail 'SafeShield page must provide a dedicated settings section'
-grep -Fq 'title="SafeShield 설정"' "$PAGE" || \
-	fail 'SafeShield settings section must be clearly labeled'
-grep -Fq '라이선스' "$PAGE" || fail 'SafeShield settings must retain license management'
-grep -Fq 'Custom rules' "$PAGE" || fail 'SafeShield settings must expose product-facing custom rules'
-grep -Fq 'href="#rules"' "$PAGE" || fail 'SafeShield settings must link to the user rules page'
+grep -Fq 'aria-label="보호 데이터 요약"' "$PAGE" || \
+	fail 'SafeShield summary must include the moved protection-data information'
+# 보호 데이터 배경과 보호 구성 카드 밀도는 다른 상단 요약/대시보드 카드와 통일합니다.
+grep -Fq 'class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5 sm:p-6 xl:h-full"' "$PAGE" || \
+  fail '보호 데이터 요약은 데스크톱에서 다른 카드와 높이를 맞추고 동일한 흰색 배경을 사용해야 합니다'
+if grep -Fq 'class="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-4"' "$PAGE"; then
+  fail '보호 데이터 요약에 기존 회색 배경이 남아 있으면 안 됩니다'
+fi
+grep -Fq 'class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"' "$PAGE" || \
+  fail '보호 구성은 모바일 한 열, 태블릿 두 열, 데스크톱 네 열이어야 합니다'
+grep -Fq 'xl:p-4 2xl:p-5' "$PAGE" || \
+  fail '보호 구성 네 열에서는 카드 여백을 줄여야 합니다'
+grep -Fq 'xl:text-base 2xl:text-lg' "$PAGE" || \
+  fail '네 열 레이아웃에서 카드 제목이 잘리지 않도록 크기를 조절해야 합니다'
+if grep -Fq 'title="SafeShield 설정"' "$PAGE" || grep -Fq 'href="#rules"' "$PAGE"; then
+	fail 'SafeShield overview must not duplicate the dedicated user rules page'
+fi
+# SafeShield may link to the existing account page, but must not own pairing UI.
+grep -Fq 'href="#account"' "$PAGE" || fail 'authentication errors must guide users to the account page'
+grep -Fq 'deviceRecoveryRequired' "$PAGE" || fail 'SafeShield must accept device recovery status from the account helper'
+grep -Fq 'deviceRecoveryRequired={deviceRecoveryRequired}' "$ROOT_DIR/frontend/src/app/App.tsx" || fail 'SafeShield must receive the shared local account state'
+grep -Fq "status.lastErrorCode === 'DEVICE_AUTH_RECOVERY_REQUIRED'" "$ROOT_DIR/frontend/src/hooks/useDashboardAccountStatus.ts" || fail 'only confirmed credential conflicts may trigger recovery guidance'
+grep -Fq 'const needsAuth = enabled' "$PAGE" || fail 'disabled protection must not show an active recovery warning'
+if grep -Eq 'apiHttpStatus|api_http_status' "$PAGE" "$API"; then fail 'SafeShield recovery must not depend on r2-only HTTP status'; fi
+if grep -Fq '계정 연결 코드' "$PAGE"; then fail 'SafeShield page must not render pairing codes'; fi
+if grep -Fq 'requestDevicePairingCode' "$PAGE"; then fail 'SafeShield page must not call device pairing APIs'; fi
+if grep -Fq '.ssh-safeshield-license-' "$SOURCE_CSS"; then
+	fail 'SafeShield source styles must not retain the removed account/license editor UI'
+fi
+if grep -Fq '.ssh-safeshield-pairing-' "$SOURCE_CSS"; then
+	fail 'SafeShield source styles must not retain pairing UI after account separation'
+fi
+if grep -Fq 'ssh-safeshield-license-input' "$PAGE"; then
+	fail 'SafeShield settings must not render a license key input'
+fi
+if grep -Fq '라이선스를 확인하고 이 기기에 적용하고 있습니다…' "$PAGE"; then
+	fail 'SafeShield settings must not expose the legacy license activation flow'
+fi
 if grep -Fq 'data.localOverrides.allowlistPath' "$PAGE" || grep -Fq 'data.localOverrides.blocklistPath' "$PAGE"; then
 	fail 'SafeShield product UI must not expose internal local rule file paths'
 fi
 
-grep -Fq 'px-5 pb-5 sm:px-6 sm:pb-6' "$PAGE" || \
+grep -Fq 'aria-label="보호 상태 요약"' "$PAGE" || \
 	fail 'SafeShield summary facts must remain visually inside the protection card'
 grep -Fq 'class="bg-white px-5 py-4 sm:px-6"' "$PAGE" || \
 	fail 'SafeShield summary fact cells must use the protection card surface color'
-grep -Fq 'ssh-safeshield-license-summary' "$PAGE" || \
-	fail 'SafeShield settings must render the refined license summary container'
-grep -Fq 'ssh-safeshield-license-editor' "$PAGE" || \
-	fail 'SafeShield settings must render the refined license editor card'
-grep -Fq 'ssh-safeshield-license-input' "$PAGE" || \
-	fail 'SafeShield license key field must remain visually recognizable as an input'
-grep -Fq 'ssh-safeshield-license-secondary-action' "$PAGE" || \
-	fail 'SafeShield current license key action must remain recognizable as a button'
-grep -Fq "actionFeedbackTarget === 'license' ? actionError : null" "$PAGE" || \
-	fail 'SafeShield license action errors must render inside the license card'
-grep -Fq '라이선스를 확인하고 이 기기에 적용하고 있습니다…' "$PAGE" || \
-	fail 'SafeShield license card must expose activation progress near the input'
-grep -Fq 'border border-teal-700 bg-teal-700' "$PAGE" || \
-	fail 'SafeShield custom rules action must remain recognizable as a primary button'
 
 grep -Fq 'Protection data' "$PAGE" || \
 	fail 'SafeShield protection data card must use a user-facing eyebrow instead of Artifact'
@@ -78,8 +96,15 @@ grep -Fq '마지막 업데이트' "$PAGE" || \
 	fail 'SafeShield protection data card must expose the last update time'
 grep -Fq 'formatArtifactUpdatedAt' "$PAGE" || \
 	fail 'SafeShield protection data version must be converted into a readable update time'
-grep -Fq '<details class=' "$PAGE" || \
-	fail 'SafeShield technical artifact metadata must be collapsed into details'
+grep -Fq 'aria-label="보호 데이터 세부 정보"' "$PAGE" || \
+	fail 'SafeShield technical metadata must always be visible below the protection summary'
+if grep -Fq '<details class="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">' "$PAGE"; then
+	fail 'SafeShield protection data must not hide technical metadata behind an expand control'
+fi
+grep -Fq 'grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500' "$PAGE" || \
+	fail 'SafeShield protection-data icon must match the shared detail-card icon surface and size'
+grep -Fq 'grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500' "$PANEL" || \
+	fail 'SafeShield statistics toggle icon must match the shared detail-card icon surface and size'
 grep -Fq '데이터 프로필' "$PAGE" || \
 	fail 'SafeShield protection data details must retain the raw artifact tier as a technical data profile'
 grep -Fq 'value={data.artifact.tier' "$PAGE" || \
@@ -95,8 +120,13 @@ if grep -Fq '<DetailRow label="Tier"' "$PAGE" || \
 	grep -Fq '<DetailRow label="Unique domains"' "$PAGE"; then
 	fail 'SafeShield protection data card must not expose raw English artifact fields in the default view'
 fi
-grep -Fq 'SafeShield 보호 데이터와 사용자 규칙을 관리합니다.' "$PAGE" || \
-	fail 'SafeShield settings description must use protection data instead of artifact terminology'
+# The protection-data summary must precede the activity panel and appear only once.
+protection_line=$(grep -n 'aria-label="보호 데이터 요약"' "$PAGE" | head -n 1 | cut -d: -f1)
+activity_line=$(grep -n '<SafeShieldStatisticsPanel' "$PAGE" | head -n 1 | cut -d: -f1)
+[ -n "$protection_line" ] && [ -n "$activity_line" ] && [ "$protection_line" -lt "$activity_line" ] || \
+	fail 'SafeShield protection data should appear above the activity section'
+[ "$(grep -Fc 'aria-label="보호 데이터 요약"' "$PAGE")" -eq 1 ] || \
+	fail 'SafeShield should render the protection-data panel only once'
 
 grep -Fq 'const DISPLAY_HOURS = 24;' "$PANEL" || \
 	fail 'SafeShield activity must continue to use 24 hourly buckets'
@@ -150,6 +180,12 @@ grep -Fq 'getSafeShieldRefreshErrorMessage' "$REFRESH_MODEL" || \
 
 grep -Fq 'function RefreshDonut' "$PAGE" || \
 	fail 'SafeShield page must render compact donut progress for refresh stages'
+grep -Fq "const refreshing = data.status === 'running';" "$PAGE" || \
+	fail 'SafeShield actions must unlock after a failed refresh with a retained stage'
+grep -Fq ": data.status === 'error'" "$PAGE" || \
+	fail 'SafeShield refresh action must recognize error state for a retry'
+grep -Fq "? '다시 갱신'" "$PAGE" || \
+	fail 'SafeShield retry action must be clear to users after failure'
 grep -Fq 'role="progressbar"' "$PAGE" || \
 	fail 'SafeShield refresh donut must expose accessible progress semantics'
 grep -Fq 'ssh-safeshield-refresh-loader-svg' "$PAGE" || \
@@ -158,16 +194,25 @@ grep -Fq 'ssh-safeshield-refresh-loader-arc' "$PAGE" || \
 	fail 'SafeShield refresh donut must render a rounded rotating arc over the loader track'
 grep -Fq 'const loaderArcLength = loaderCircumference * 0.22;' "$PAGE" || \
 	fail 'SafeShield round loader must keep a compact moving arc so rotation is visually obvious'
-grep -Fq 'const loaderTrackWidth = 3;' "$PAGE" || \
-	fail 'SafeShield refresh track must stay slim instead of inheriting a heavy ring treatment'
+grep -Fq 'const loaderTrackWidth = 2.5;' "$PAGE" || \
+	fail 'SafeShield refresh track should be slightly thinner than before'
 grep -Fq 'const loaderRadius = 17;' "$PAGE" || \
 	fail 'SafeShield refresh donut radius must stay slightly compact so the ring does not dominate the card'
-grep -Fq 'const loaderArcWidth = 4;' "$PAGE" || \
-	fail 'SafeShield refresh active arc must stay compact and only slightly heavier than the track'
+grep -Fq 'const loaderArcWidth = 3.5;' "$PAGE" || \
+	fail 'SafeShield refresh arc should stay only slightly heavier than the thinner track'
 grep -Fq 'strokeWidth={loaderTrackWidth}' "$PAGE" || \
 	fail 'SafeShield refresh track must use the dedicated slim stroke width'
 grep -Fq 'strokeWidth={loaderArcWidth}' "$PAGE" || \
 	fail 'SafeShield refresh arc must use the dedicated slim stroke width'
+REFRESH_CARD_LAYOUT="$(sed -n '/^\.ssh-safeshield-refresh {/,/^}/p' "$SOURCE_CSS")"
+printf '%s\n' "$REFRESH_CARD_LAYOUT" | grep -Fq '  width: 27rem;' || \
+	fail 'SafeShield refresh progress card should be 432px wide on desktop'
+printf '%s\n' "$REFRESH_CARD_LAYOUT" | grep -Fq '  max-width: 100%;' || \
+	fail 'SafeShield refresh progress card must fit narrow screens'
+if printf '%s\n' "$REFRESH_CARD_LAYOUT" | grep -Eq '(height|min-height):'; then
+	fail 'SafeShield refresh progress card height must remain content-driven'
+fi
+
 grep -Fq 'width: 3.35rem;' "$SOURCE_CSS" || \
 	fail 'SafeShield refresh donut container must remain slightly smaller than the original oversized treatment'
 
@@ -188,9 +233,9 @@ if grep -Fq 'ssh-safeshield-refresh-donut-value' "$PAGE"; then
 fi
 grep -Fq 'function RefreshProgress' "$PAGE" || \
 	fail 'SafeShield page must render the current user-facing refresh step'
-grep -Fq '<RefreshProgress data={data} />' "$PAGE" || \
+grep -Fq '<RefreshProgress data={data} needsAuth={needsAuth} />' "$PAGE" || \
 	fail 'SafeShield protection summary must include refresh progress'
-grep -Fq '<SummaryBadge data={data} />' "$PAGE" || \
+grep -Fq '<SummaryBadge data={data} needsAuth={needsAuth} />' "$PAGE" || \
 	fail 'SafeShield summary must keep the top status badge for fast protection-state recognition'
 grep -Fq "<SummaryFact label=\"SafeShield\" value={data.version ?? '확인되지 않음'} />" "$PAGE" || \
 	fail 'SafeShield summary facts must expose the installed SafeShield version instead of duplicating protection status'
@@ -209,10 +254,8 @@ grep -Fq "planName === 'FREE' ? <FreePlanUpgrade /> : null" "$PAGE" || \
 	fail 'SafeShield pricing CTA must be shown only for the FREE plan'
 grep -Fq 'https://www.smartsafehub.com/pricing/' "$PAGE" || \
 	fail 'SafeShield FREE plan CTA must link to the SmartSafeHub pricing page'
-grep -Fq '라이선스 미설정' "$PAGE" || \
-	fail 'SafeShield license summary must provide a localized unconfigured label'
 if grep -Fq 'data.license.status ||' "$PAGE"; then
-	fail 'SafeShield license summary must not expose raw backend status strings directly'
+	fail 'SafeShield plan summary must not expose raw backend status strings directly'
 fi
 grep -Fq 'rel="noopener noreferrer"' "$PAGE" || \
 	fail 'SafeShield pricing link must isolate the new browsing context'
@@ -274,10 +317,6 @@ if grep -Fq '멤버십 활성' "$ASSET_JS"; then
 fi
 grep -Fq '.ssh-safeshield-upgrade-card' "$ASSET_CSS" || \
 	fail 'checked-in app.css must include the FREE upgrade CTA treatment'
-grep -Fq '.ssh-safeshield-license-summary' "$ASSET_CSS" || \
-	fail 'checked-in app.css must include the refined SafeShield license summary styles'
-grep -Fq 'ssh-safeshield-license-editor' "$ASSET_JS" || \
-	fail 'checked-in app.js must include the refined SafeShield license editor markup'
 grep -Fq '.ssh-safeshield-refresh-loader-svg' "$ASSET_CSS" || \
 	fail 'checked-in app.css must include the SafeShield round loader styles'
 grep -Fq '@keyframes ssh-safeshield-refresh-loader-rotate' "$ASSET_CSS" || \
@@ -300,7 +339,7 @@ if grep -Fq '차단 목록 갱신 작업을 시작했습니다.' "$ACTIONS" || \
 fi
 grep -Fq 'await requestSafeShieldRefresh();' "$ACTIONS" || \
 	fail 'SafeShield manual refresh must still request the backend refresh operation'
-grep -Fq 'setState({ action: null, error: null, feedbackTarget: null, message: null });' "$ACTIONS" || \
+grep -Fq 'setState({ action: null, error: null, message: null });' "$ACTIONS" || \
 	fail 'SafeShield manual refresh must clear action feedback after the request is accepted'
 if grep -Fq '차단 목록 갱신 작업을 시작했습니다.' "$ASSET_JS" || \
 	grep -Fq '차단 목록을 이미 갱신하고 있습니다.' "$ASSET_JS" || \
@@ -336,4 +375,9 @@ if ! grep -Eq '(^|[^0-9])4500([^0-9]|$)' "$ASSET_JS" && \
 	fail 'checked-in app.js must include the 4.5-second SafeShield success-feedback timeout policy'
 fi
 
-echo 'PASS: SafeShield product page hierarchy, refresh progress and switch contracts are present'
+grep -Fq 'data.entitlement.plan' "$PAGE" || fail 'SafeShield page must read the entitlement plan from SafeShield status'
+grep -Fq 'entitlement?: Record<string, unknown>' "$API" || fail 'SafeShield API must normalize the entitlement status object'
+! grep -Fq 'fetchSafeShieldLicense' "$API" || fail 'retired SafeShield license-key read API must stay removed'
+! grep -Fq 'updateSafeShieldLicense' "$API" || fail 'retired SafeShield license-key update API must stay removed'
+
+echo 'PASS: SafeShield product page hierarchy, refresh progress, entitlement and switch contracts are present'

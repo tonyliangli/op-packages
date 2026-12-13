@@ -1,3 +1,4 @@
+import { SectionHeading } from '../components/SectionHeading';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 
@@ -7,17 +8,13 @@ import {
   CheckCircleIcon,
   DatabaseIcon,
   DownloadIcon,
-  KeyIcon,
-  ListIcon,
   PowerIcon,
   ShieldIcon,
 } from '../components/Icons';
 import { SafeShieldStatisticsPanel } from '../components/SafeShieldStatisticsPanel';
+import { RelativeTimestamp } from '../components/RelativeTimestamp';
 import { ErrorPanel, LoadingPanel } from '../components/StatePanels';
-import type {
-  SafeShieldAction,
-  SafeShieldFeedbackTarget,
-} from '../hooks/useSafeShieldActions';
+import type { SafeShieldAction } from '../hooks/useSafeShieldActions';
 import type { SafeShieldStatistics, SafeShieldStatus } from '../types/safeshield';
 import {
   getSafeShieldRefreshErrorMessage,
@@ -29,14 +26,15 @@ import {
   formatInterval,
   formatNumber,
   formatTimestamp,
+  parseArtifactVersionTimestamp,
 } from '../app/format';
 
 const SMARTSAFEHUB_PRICING_URL = 'https://www.smartsafehub.com/pricing/';
 
 interface SafeShieldPageProps {
+  deviceRecoveryRequired?: boolean;
   action: SafeShieldAction | null;
   actionError: string | null;
-  actionFeedbackTarget: SafeShieldFeedbackTarget | null;
   actionMessage: string | null;
   data: SafeShieldStatus | null;
   error: string | null;
@@ -46,14 +44,11 @@ interface SafeShieldPageProps {
   statisticsLoading: boolean;
   statisticsRefreshing: boolean;
   onDismissFeedback: () => void;
-  onReadLicense: () => Promise<string | null>;
   onRefreshBlocklist: () => void;
-  onRemoveLicense: () => Promise<boolean>;
   onRetry: () => void;
   onRetryStatistics: () => void;
   onSetEnabled: (enabled: boolean) => void;
   onSetStatisticsEnabled: (enabled: boolean) => void;
-  onUpdateLicense: (licenseKey: string) => Promise<boolean>;
 }
 
 function BooleanState({
@@ -160,32 +155,19 @@ function getArtifactOptimizationLabel(tier: string | null): string {
   return '자동 최적화';
 }
 
-function formatArtifactUpdatedAt(version: string | null): string {
-  if (!version) {
-    return '확인되지 않음';
-  }
-
-  const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(version);
-
-  if (!match) {
-    return '확인되지 않음';
-  }
-
-  const [, year, month, day, hour, minute, second] = match;
-  const timestamp = Date.UTC(
-    Number(year),
-    Number(month) - 1,
-    Number(day),
-    Number(hour),
-    Number(minute),
-    Number(second),
-  ) / 1000;
-
-  return formatTimestamp(timestamp);
+function formatArtifactUpdatedAt(version: string | null): ComponentChildren {
+  const timestamp = parseArtifactVersionTimestamp(version);
+  return timestamp === null
+    ? '확인되지 않음'
+    : <RelativeTimestamp timestamp={timestamp} />;
 }
 
-function getSummaryMessage(data: SafeShieldStatus): string {
+function getSummaryMessage(data: SafeShieldStatus, needsAuth: boolean): string {
   const protectionState = getProductProtectionState(data);
+
+  if (needsAuth) {
+    return '기기 인증이 필요합니다. SmartSafeHub 계정 메뉴에서 연결 코드를 발급해 주세요.';
+  }
 
   if (protectionState === 'protecting') {
     if (data.blocklist.validLineCount > 0) {
@@ -212,6 +194,9 @@ function getSummaryMessage(data: SafeShieldStatus): string {
   }
 
   if (protectionState === 'error') {
+    if (!data.blocklist.installed || data.blocklist.validLineCount === 0) {
+      return '보호 목록이 아직 설치되지 않았습니다. 아래 오류 내용을 확인해 주세요.';
+    }
     if (getProtectionSummaryLabel(data) === '보호 중') {
       return '기존 DNS 보호는 유지되고 있지만 최근 차단 목록 갱신을 완료하지 못했습니다.';
     }
@@ -245,10 +230,11 @@ function getHealthLabel(value: string): string {
   return labels[value] ?? value;
 }
 
-function SummaryBadge({ data }: { data: SafeShieldStatus }) {
+function SummaryBadge({ data, needsAuth }: { data: SafeShieldStatus; needsAuth: boolean }) {
   const protectionState = getProductProtectionState(data);
-  const stateClass =
-    protectionState === 'error'
+  const stateClass = needsAuth
+    ? 'bg-amber-50 text-amber-800 ring-amber-200'
+    : protectionState === 'error'
       ? 'bg-red-50 text-red-700 ring-red-200'
       : protectionState === 'disabled'
         ? 'bg-slate-100 text-slate-700 ring-slate-200'
@@ -262,7 +248,7 @@ function SummaryBadge({ data }: { data: SafeShieldStatus }) {
     <span
       class={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-extrabold ring-1 ring-inset ${stateClass}`}
     >
-      {getSummaryLabel(data)}
+      {needsAuth ? '인증 필요' : getSummaryLabel(data)}
     </span>
   );
 }
@@ -278,8 +264,8 @@ function RefreshDonut({
   total: number;
 }) {
   const loaderRadius = 17;
-  const loaderTrackWidth = 3;
-  const loaderArcWidth = 4;
+  const loaderTrackWidth = 2.5;
+  const loaderArcWidth = 3.5;
   const loaderCircumference = 2 * Math.PI * loaderRadius;
   const loaderArcLength = loaderCircumference * 0.22;
   const loaderGapLength = loaderCircumference - loaderArcLength;
@@ -333,7 +319,7 @@ function RefreshDonut({
   );
 }
 
-function RefreshProgress({ data }: { data: SafeShieldStatus }) {
+function RefreshProgress({ data, needsAuth }: { data: SafeShieldStatus; needsAuth: boolean }) {
   const refreshing = isSafeShieldRefreshTransition(data.status, data.stage);
   const protectionState = getProductProtectionState(data);
   const failed = protectionState === 'error';
@@ -344,7 +330,9 @@ function RefreshProgress({ data }: { data: SafeShieldStatus }) {
 
   const step = getSafeShieldRefreshStep(data.stage);
   const errorMessage = failed
-    ? getSafeShieldRefreshErrorMessage(data.runtime.lastErrorCode, data.stage)
+    ? needsAuth
+      ? '기기 인증을 완료한 뒤 보호 목록을 갱신할 수 있습니다.'
+      : getSafeShieldRefreshErrorMessage(data.runtime.lastErrorCode, data.stage)
     : null;
 
   return (
@@ -377,13 +365,13 @@ function RefreshProgress({ data }: { data: SafeShieldStatus }) {
   );
 }
 
-function SummaryFact({ label, value }: { label: string; value: string }) {
+function SummaryFact({ label, value }: { label: string; value: ComponentChildren }) {
   return (
     <div class="bg-white px-5 py-4 sm:px-6">
       <dt class="text-[0.68rem] font-black uppercase tracking-[0.14em] text-slate-400">
         {label}
       </dt>
-      <dd class="mt-2 mb-0 ml-0 truncate text-sm font-extrabold text-slate-950" title={value}>
+      <dd class="mt-2 mb-0 ml-0 text-sm font-extrabold text-slate-950" title={typeof value === 'string' ? value : undefined}>
         {value}
       </dd>
     </div>
@@ -475,30 +463,6 @@ function FreePlanUpgrade() {
   );
 }
 
-function SectionHeading({
-  description,
-  eyebrow,
-  title,
-}: {
-  description: string;
-  eyebrow: string;
-  title: string;
-}) {
-  return (
-    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.18em] text-teal-700">
-          {eyebrow}
-        </p>
-        <h2 class="mt-2 mb-0 text-xl font-black tracking-tight text-slate-950">
-          {title}
-        </h2>
-        <p class="mt-2 mb-0 text-sm leading-6 text-slate-500">{description}</p>
-      </div>
-    </div>
-  );
-}
-
 function DetailCard({
   children,
   eyebrow,
@@ -511,15 +475,15 @@ function DetailCard({
   title: string;
 }) {
   return (
-    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5 sm:p-6">
-      <div class="flex items-start justify-between gap-4">
+    <article class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5 sm:p-6 xl:p-4 2xl:p-5">
+      <div class="flex min-w-0 items-start justify-between gap-4 xl:gap-2">
         <div>
           <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.16em] text-slate-400">
             {eyebrow}
           </p>
-          <h3 class="mt-2 mb-0 text-lg font-black tracking-tight text-slate-950">{title}</h3>
+          <h3 class="mt-2 mb-0 text-lg font-black tracking-tight text-slate-950 xl:text-base 2xl:text-lg">{title}</h3>
         </div>
-        <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
+        <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500 xl:size-9 2xl:size-10">
           {icon}
         </span>
       </div>
@@ -530,9 +494,9 @@ function DetailCard({
 
 function DetailRow({ label, value }: { label: string; value: ComponentChildren }) {
   return (
-    <div class="flex min-w-0 items-center justify-between gap-4 border-b border-slate-100 pb-3 last:border-b-0 last:pb-0">
+    <div class="flex min-w-0 items-center justify-between gap-2 border-b border-slate-100 pb-3 last:border-b-0 last:pb-0">
       <dt class="text-sm font-semibold text-slate-500">{label}</dt>
-      <dd class="m-0 min-w-0 text-right text-sm font-extrabold text-slate-950">{value}</dd>
+      <dd class="m-0 min-w-0 break-words text-right text-sm font-extrabold text-slate-950">{value}</dd>
     </div>
   );
 }
@@ -583,9 +547,9 @@ function ActionFeedback({
 }
 
 export function SafeShieldPage({
+  deviceRecoveryRequired = false,
   action,
   actionError,
-  actionFeedbackTarget,
   actionMessage,
   data,
   error,
@@ -595,17 +559,12 @@ export function SafeShieldPage({
   statisticsLoading,
   statisticsRefreshing,
   onDismissFeedback,
-  onReadLicense,
   onRefreshBlocklist,
-  onRemoveLicense,
   onRetry,
   onRetryStatistics,
   onSetEnabled,
   onSetStatisticsEnabled,
-  onUpdateLicense,
 }: SafeShieldPageProps) {
-  const [licenseKey, setLicenseKey] = useState('');
-  const [licenseKeyLoaded, setLicenseKeyLoaded] = useState(false);
   const [lastKnownBlocklistCount, setLastKnownBlocklistCount] = useState<number | null>(null);
 
   useEffect(() => {
@@ -618,12 +577,7 @@ export function SafeShieldPage({
     }
   }, [data?.available, data?.blocklist.validLineCount, data?.stage, data?.status]);
 
-  useEffect(() => {
-    if (data?.license.configured === false) {
-      setLicenseKey('');
-      setLicenseKeyLoaded(false);
-    }
-  }, [data?.license.configured]);
+
 
   if (loading) {
     return <LoadingPanel />;
@@ -654,10 +608,17 @@ export function SafeShieldPage({
   }
 
   const enabled = data.enabled;
-  const planName = getSafeShieldPlanName(data.license.plan);
-  const refreshing = isSafeShieldRefreshTransition(data.status, data.stage);
+  const planName = getSafeShieldPlanName(data.entitlement.plan);
+  // A failed refresh keeps its last stage for diagnostics. Only an actively
+  // running refresh should disable protection and retry controls.
+  const refreshing = data.status === 'running';
+  // SafeShield r1 does not expose an HTTP status. Use the account helper's
+  // confirmed credential conflict, not a generic refresh or network failure.
+  const needsAuth = enabled && data.status !== 'disabled' && !refreshing && deviceRecoveryRequired;
   const actionBusy = action !== null;
-  const preserveBlocklistCount = refreshing || getProductProtectionState(data) === 'error';
+  const preserveBlocklistCount =
+    isSafeShieldRefreshTransition(data.status, data.stage) ||
+    getProductProtectionState(data) === 'error';
   const displayedBlocklistCount =
     preserveBlocklistCount &&
     data.blocklist.validLineCount === 0 &&
@@ -671,42 +632,6 @@ export function SafeShieldPage({
     : action === 'enable'
       ? '켜는 중…'
       : '보호 켜기';
-
-  async function handleLoadCurrentLicense(): Promise<void> {
-    if (licenseKey.length > 0) {
-      return;
-    }
-
-    const currentKey = await onReadLicense();
-
-    if (currentKey === null) {
-      return;
-    }
-
-    setLicenseKey(currentKey);
-    setLicenseKeyLoaded(true);
-  }
-
-  function resetLicenseEditor(): void {
-    setLicenseKey('');
-    setLicenseKeyLoaded(false);
-  }
-
-  function handleRemoveLicense(): void {
-    const confirmed = window.confirm(
-      '라이선스 키를 제거하면 SafeShield가 라이선스 없는 상태로 다시 확인하고 차단 목록을 갱신합니다. 계속하시겠습니까?',
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    void onRemoveLicense().then((removed) => {
-      if (removed) {
-        resetLicenseEditor();
-      }
-    });
-  }
 
   function handleToggle(): void {
     if (enabled) {
@@ -724,80 +649,143 @@ export function SafeShieldPage({
 
   return (
     <>
-      <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/5">
-        <div class="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-start lg:justify-between">
-          <div class="flex min-w-0 items-start gap-3 sm:gap-4">
-            <span class="grid size-12 shrink-0 place-items-center rounded-2xl bg-teal-50 text-teal-700">
-              <ShieldIcon class="size-7" />
-            </span>
-            <div class="min-w-0">
-              <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.18em] text-teal-700">
-                Protection
-              </p>
-              <div class="mt-2 flex flex-wrap items-center gap-3">
-                <h2 class="m-0 break-words text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
-                  SafeShield 보호 상태
-                </h2>
-                <SummaryBadge data={data} />
+      <SectionHeading
+        eyebrow="Protection"
+        title="SafeShield 보호 상태"
+        description="DNS 보호 상태와 적용 중인 차단 목록을 확인합니다."
+      />
+      <section class="mb-8 grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] xl:items-stretch">
+        <article aria-label="보호 상태 요약" class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5 sm:p-6 xl:h-full">
+          <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between xl:flex-col 2xl:flex-row">
+            <div class="flex min-w-0 items-start gap-3">
+              <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-700">
+                <ShieldIcon class="size-5" />
+              </span>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="m-0 text-base font-black text-slate-950">현재 보호 상태</h3>
+                  <SummaryBadge data={data} needsAuth={needsAuth} />
+                </div>
+                <p class="mt-2 mb-0 text-sm leading-6 text-slate-600">{getSummaryMessage(data, needsAuth)}</p>
               </div>
-              <p class="mt-3 mb-0 max-w-3xl text-sm leading-6 text-slate-600">
-                {getSummaryMessage(data)}
-              </p>
-              <RefreshProgress data={data} />
+            </div>
+            <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap xl:justify-end">
+              <button
+                class={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-extrabold transition focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  data.enabled
+                    ? 'border-red-200 bg-white text-red-700 hover:border-red-300 hover:bg-red-50 focus-visible:ring-red-100'
+                    : 'border-teal-700 bg-teal-700 text-white hover:border-teal-800 hover:bg-teal-800 focus-visible:ring-teal-100'
+                }`}
+                disabled={actionBusy || refreshing}
+                onClick={handleToggle}
+                type="button"
+              >
+                <PowerIcon
+                  class={`size-4 ${action === 'enable' || action === 'disable' ? 'animate-pulse' : ''}`}
+                />
+                {toggleLabel}
+              </button>
+              <button
+                class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-extrabold text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-teal-100 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!data.enabled || actionBusy || refreshing}
+                onClick={onRefreshBlocklist}
+                type="button"
+              >
+                <DownloadIcon
+                  class={`size-4 ${action === 'refresh' || refreshing ? 'animate-bounce' : ''}`}
+                />
+                {action === 'refresh'
+                  ? '시작 중…'
+                  : refreshing
+                    ? '갱신 중…'
+                    : data.status === 'error'
+                      ? '다시 갱신'
+                      : '지금 갱신'}
+              </button>
             </div>
           </div>
-
-          <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <button
-              class={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-extrabold transition focus:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-50 ${
-                data.enabled
-                  ? 'border-red-200 bg-white text-red-700 hover:border-red-300 hover:bg-red-50 focus-visible:ring-red-100'
-                  : 'border-teal-700 bg-teal-700 text-white hover:border-teal-800 hover:bg-teal-800 focus-visible:ring-teal-100'
-              }`}
-              disabled={actionBusy || refreshing}
-              onClick={handleToggle}
-              type="button"
-            >
-              <PowerIcon
-                class={`size-4 ${action === 'enable' || action === 'disable' ? 'animate-pulse' : ''}`}
-              />
-              {toggleLabel}
-            </button>
-            <button
-              class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-extrabold text-slate-700 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-teal-100 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={!data.enabled || actionBusy || refreshing}
-              onClick={onRefreshBlocklist}
-              type="button"
-            >
-              <DownloadIcon
-                class={`size-4 ${action === 'refresh' || refreshing ? 'animate-bounce' : ''}`}
-              />
-              {action === 'refresh'
-                ? '시작 중…'
-                : refreshing
-                  ? '갱신 중…'
-                  : '지금 갱신'}
-            </button>
-          </div>
-        </div>
-
-        <div class="px-5 pb-5 sm:px-6 sm:pb-6">
-          <dl class="grid overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 xl:grid-cols-4">
+          {needsAuth ? (
+            <a href="#account" class="mt-4 inline-flex min-h-11 items-center rounded-xl border border-teal-700 px-4 text-sm font-bold text-teal-700 no-underline">
+              SmartSafeHub 계정으로 이동 →
+            </a>
+          ) : null}
+          <RefreshProgress data={data} needsAuth={needsAuth} />
+          <dl class="mt-5 mb-0 grid min-w-0 grid-cols-2 overflow-hidden rounded-xl border border-slate-200 bg-slate-200">
             <SummaryFact label="SafeShield" value={data.version ?? '확인되지 않음'} />
-            <SummaryFact
-              label="Blocklist"
-              value={`${formatNumber(displayedBlocklistCount)}개 도메인`}
-            />
-            <SummaryFact label="Last refresh" value={formatTimestamp(data.timestamps.lastSuccess)} />
+            <SummaryFact label="Blocklist" value={`${formatNumber(displayedBlocklistCount)}개 도메인`} />
+            <SummaryFact label="Last refresh" value={<RelativeTimestamp timestamp={data.timestamps.lastSuccess} />} />
             <PlanSummary plan={planName} />
           </dl>
           {planName === 'FREE' ? <FreePlanUpgrade /> : null}
-        </div>
+        </article>
+        <section
+          aria-label="보호 데이터 요약"
+          class="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5 sm:p-6 xl:h-full"
+        >
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-3">
+                <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
+                  <DatabaseIcon class="size-5" />
+                </span>
+                <div>
+                  <p class="m-0 text-[0.65rem] font-black uppercase tracking-[0.16em] text-slate-400">
+                    Protection data
+                  </p>
+                  <h3 class="mt-1 mb-0 text-sm font-black text-slate-950">보호 데이터</h3>
+                </div>
+              </div>
+              <span
+                aria-label={`보호 데이터 상태: ${
+                  data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk
+                    ? '최신'
+                    : '확인 필요'
+                }`}
+                class={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-extrabold ${
+                  data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-50 text-amber-700'
+                }`}
+              >
+                {data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk ? (
+                  <CheckCircleIcon class="size-3.5 shrink-0" />
+                ) : (
+                  <AlertIcon class="size-3.5 shrink-0" />
+                )}
+                {data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk
+                  ? '최신'
+                  : '확인 필요'}
+              </span>
+            </div>
+            <p class="mt-2 mb-0 text-xs leading-5 text-slate-500">
+              SafeShield가 기기 성능에 맞춰 사용하는 보호 목록의 구성과 최신 상태를 확인합니다.
+            </p>
+            <dl class="mt-3 mb-0 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div class="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                <dt class="text-xs font-bold text-slate-500">기기 최적화</dt>
+                <dd class="mt-1 mb-0 text-sm font-extrabold text-slate-950">
+                  {getArtifactOptimizationLabel(data.artifact.tier)}
+                </dd>
+              </div>
+              <div class="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                <dt class="text-xs font-bold text-slate-500">마지막 업데이트</dt>
+                <dd class="mt-1 mb-0 text-sm font-extrabold leading-5 text-slate-950">
+                  {formatArtifactUpdatedAt(data.artifact.version)}
+                </dd>
+              </div>
+            </dl>
+            <section aria-label="보호 데이터 세부 정보" class="mt-3 border-t border-slate-200 pt-3">
+              <h4 class="m-0 text-xs font-extrabold text-slate-600">세부 정보</h4>
+              <dl class="mt-3 mb-0 grid gap-2">
+                <DetailRow label="데이터 프로필" value={data.artifact.tier || '확인되지 않음'} />
+                <DetailRow label="데이터 버전" value={data.artifact.version || '확인되지 않음'} />
+              </dl>
+            </section>
+        </section>
       </section>
 
       <ActionFeedback
-        error={actionFeedbackTarget === 'license' ? null : actionError}
-        message={actionFeedbackTarget === 'license' ? null : actionMessage}
+        error={actionError}
+        message={actionMessage}
         onDismiss={onDismissFeedback}
       />
 
@@ -818,7 +806,7 @@ export function SafeShieldPage({
           title="보호 구성"
         />
 
-        <div class="grid gap-4 lg:grid-cols-2">
+        <div class="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <DetailCard
             eyebrow="Runtime"
             icon={<CheckCircleIcon class="size-5" />}
@@ -864,7 +852,7 @@ export function SafeShieldPage({
             icon={<CalendarIcon class="size-5" />}
             title="차단 목록 갱신"
           >
-            <DetailRow label="마지막 성공" value={formatTimestamp(data.timestamps.lastSuccess)} />
+            <DetailRow label="마지막 성공" value={<RelativeTimestamp timestamp={data.timestamps.lastSuccess} />} />
             <DetailRow label="다음 갱신" value={formatTimestamp(data.timestamps.nextRefreshAt)} />
             <DetailRow label="갱신 주기" value={formatInterval(data.timestamps.refreshIntervalS)} />
             <DetailRow
@@ -888,241 +876,7 @@ export function SafeShieldPage({
         </div>
       </section>
 
-      <section class="mt-7">
-        <SectionHeading
-          description="라이선스, 현재 적용 중인 SafeShield 보호 데이터와 사용자 규칙을 관리합니다."
-          eyebrow="Settings"
-          title="SafeShield 설정"
-        />
 
-        <div class="grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.65fr)]">
-          <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5 sm:p-6">
-            <div class="flex items-start justify-between gap-4">
-              <div>
-                <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.16em] text-slate-400">
-                  License
-                </p>
-                <h3 class="mt-2 mb-0 text-lg font-black tracking-tight text-slate-950">
-                  라이선스
-                </h3>
-                <p class="mt-2 mb-0 text-sm leading-6 text-slate-500">
-                  현재 플랜은 {planName}이며, 라이선스 키를 등록하거나 변경할 수 있습니다.
-                </p>
-              </div>
-              <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
-                <KeyIcon class="size-5" />
-              </span>
-            </div>
-
-            <div class="ssh-safeshield-license-summary mt-5">
-              <div class="ssh-safeshield-license-summary-main">
-                <PlanBadge compact plan={planName} />
-                {!data.license.configured ? (
-                  <span class="ssh-safeshield-license-summary-status">라이선스 미설정</span>
-                ) : null}
-              </div>
-              {data.license.configured && data.license.keyMasked ? (
-                <span class="ssh-safeshield-license-key-mask">{data.license.keyMasked}</span>
-              ) : null}
-            </div>
-
-            <form
-              class="ssh-safeshield-license-editor mt-5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void onUpdateLicense(licenseKey).then((updated) => {
-                  if (updated) {
-                    resetLicenseEditor();
-                  }
-                });
-              }}
-            >
-              <div class="ssh-safeshield-license-editor-header">
-                <label class="ssh-safeshield-license-editor-label" for="safeshield-license-key">
-                  {data.license.configured ? '라이선스 키 확인 / 변경' : '라이선스 키 등록'}
-                </label>
-                <span class="ssh-safeshield-license-editor-hint">
-                  {data.license.configured
-                    ? '현재 키를 확인하거나 새 키로 교체할 수 있습니다.'
-                    : '새 라이선스 키를 등록해 프리미엄 기능을 준비하세요.'}
-                </span>
-              </div>
-              <div class="ssh-safeshield-license-input-row">
-                <input
-                  autocomplete="off"
-                  autocapitalize="none"
-                  class="ssh-safeshield-license-input"
-                  data-1p-ignore
-                  data-bwignore="true"
-                  data-lpignore="true"
-                  disabled={actionBusy}
-                  id="safeshield-license-key"
-                  onInput={(event) => {
-                    setLicenseKey(event.currentTarget.value);
-                    setLicenseKeyLoaded(false);
-                  }}
-                  placeholder={data.license.configured ? '새 라이선스 키 입력' : '라이선스 키 입력'}
-                  spellcheck={false}
-                  type="text"
-                  value={licenseKey}
-                />
-                <button
-                  class="ssh-safeshield-license-secondary-action"
-                  disabled={actionBusy || licenseKey.length > 0 || !data.license.configured}
-                  onClick={() => void handleLoadCurrentLicense()}
-                  type="button"
-                >
-                  <DownloadIcon class="size-4" />
-                  {action === 'license-read'
-                    ? '불러오는 중…'
-                    : licenseKeyLoaded
-                      ? '현재 키 불러옴'
-                      : '현재 키 불러오기'}
-                </button>
-              </div>
-              <div class="ssh-safeshield-license-actions">
-                <button
-                  class="ssh-safeshield-license-primary-action"
-                  disabled={actionBusy || licenseKey.trim().length === 0}
-                  type="submit"
-                >
-                  {action === 'license-update'
-                    ? '저장 중…'
-                    : data.license.configured
-                      ? '라이선스 변경'
-                      : '라이선스 등록'}
-                </button>
-                {data.license.configured ? (
-                  <button
-                    class="ssh-safeshield-license-danger-action"
-                    disabled={actionBusy}
-                    onClick={handleRemoveLicense}
-                    type="button"
-                  >
-                    {action === 'license-remove' ? '제거 중…' : '라이선스 제거'}
-                  </button>
-                ) : null}
-              </div>
-              {action === 'license-update' ? (
-                <div
-                  aria-live="polite"
-                  class="mt-4 flex items-center gap-3 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-semibold text-teal-800"
-                  role="status"
-                >
-                  <span class="size-2 shrink-0 animate-pulse rounded-full bg-teal-500" />
-                  라이선스를 확인하고 이 기기에 적용하고 있습니다…
-                </div>
-              ) : null}
-              <ActionFeedback
-                error={actionFeedbackTarget === 'license' ? actionError : null}
-                message={actionFeedbackTarget === 'license' ? actionMessage : null}
-                onDismiss={onDismissFeedback}
-              />
-            </form>
-          </article>
-
-          <div class="grid gap-4">
-            <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5">
-              <div class="flex items-start justify-between gap-4">
-                <div class="min-w-0">
-                  <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.16em] text-slate-400">
-                    Protection data
-                  </p>
-                  <div class="mt-2 flex flex-wrap items-center gap-2">
-                    <h3 class="m-0 text-lg font-black tracking-tight text-slate-950">
-                      보호 데이터
-                    </h3>
-                    <span
-                      aria-label={`보호 데이터 상태: ${
-                        data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk
-                          ? '최신'
-                          : '확인 필요'
-                      }`}
-                      class={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                        data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-amber-50 text-amber-700'
-                      }`}
-                    >
-                      {data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk ? (
-                        <CheckCircleIcon class="size-3.5 shrink-0" />
-                      ) : (
-                        <AlertIcon class="size-3.5 shrink-0" />
-                      )}
-                      {data.artifact.resolved && data.blocklist.installed && data.blocklist.verificationOk
-                        ? '최신'
-                        : '확인 필요'}
-                    </span>
-                  </div>
-                  <p class="mt-2 mb-0 text-sm leading-6 text-slate-500">
-                    SafeShield가 기기 성능에 맞춰 사용하는 보호 목록의 구성과 최신 상태를 확인합니다.
-                  </p>
-                </div>
-                <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
-                  <DatabaseIcon class="size-5" />
-                </span>
-              </div>
-
-              <dl class="mt-5 mb-0 grid grid-cols-2 gap-3">
-                <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-                  <dt class="text-xs font-bold text-slate-500">기기 최적화</dt>
-                  <dd class="mt-1 mb-0 text-sm font-extrabold text-slate-950">
-                    {getArtifactOptimizationLabel(data.artifact.tier)}
-                  </dd>
-                </div>
-                <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-                  <dt class="text-xs font-bold text-slate-500">마지막 업데이트</dt>
-                  <dd class="mt-1 mb-0 text-sm font-extrabold leading-5 text-slate-950">
-                    {formatArtifactUpdatedAt(data.artifact.version)}
-                  </dd>
-                </div>
-              </dl>
-
-              <details class="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-                <summary class="cursor-pointer text-sm font-extrabold text-slate-700">
-                  세부 정보
-                </summary>
-                <dl class="mt-3 mb-0 grid gap-3 border-t border-slate-200 pt-3">
-                  <DetailRow
-                    label="데이터 프로필"
-                    value={data.artifact.tier || '확인되지 않음'}
-                  />
-                  <DetailRow
-                    label="데이터 버전"
-                    value={data.artifact.version || '확인되지 않음'}
-                  />
-                </dl>
-              </details>
-            </article>
-
-            <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-900/5">
-              <p class="m-0 text-[0.68rem] font-black uppercase tracking-[0.16em] text-slate-400">
-                Custom rules
-              </p>
-              <h3 class="mt-2 mb-0 text-lg font-black tracking-tight text-slate-950">
-                사용자 규칙
-              </h3>
-              <div class="mt-4">
-                <BooleanState
-                  falseLabel="비활성화"
-                  trueLabel="활성화"
-                  value={data.localOverrides.enabled}
-                />
-              </div>
-              <p class="mt-4 mb-0 text-sm font-semibold leading-6 text-slate-500">
-                허용하거나 차단할 도메인을 직접 관리해 SafeShield 보호 정책에 반영합니다.
-              </p>
-              <a
-                class="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-teal-700 bg-teal-700 px-4 py-2 text-sm font-extrabold text-white no-underline shadow-sm transition hover:border-teal-800 hover:bg-teal-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-teal-100"
-                href="#rules"
-              >
-                <ListIcon class="size-4" />
-                사용자 규칙 관리
-              </a>
-            </article>
-          </div>
-        </div>
-      </section>
     </>
   );
 }

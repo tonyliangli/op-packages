@@ -8,6 +8,8 @@ EEOF
 }
 # luci-app-zerotier (JavaScript Edition)
 
+**English** | [简体中文](README_zh-CN.md)
+
 A modern LuCI interface for ZeroTier VPN on OpenWrt, converted from the original Lua version and continuously improved.
 
 Forked from https://github.com/zhengmz/luci-app-zerotier, initially converted to JavaScript using AUGMENT Code plugin in VS Code, then further refined and bug-fixed using [OpenCode](https://opencode.ai) + GLM-5.1.
@@ -49,9 +51,10 @@ The custom `luci-zerotier` RPC object provides these methods (no `luci.exec` nee
 | `remote_diagnose` | read | Read-only survey of a remote host over SSH |
 | `remote_ctl_get` | read | Authenticated controller API read through the SSH tunnel |
 | `remote_member_list` | read | Every member of one network in a single tunnel round trip |
+| `remote_network_list` | read | Every network's full record in a single tunnel round trip |
 | `remote_peer_list` | read | The controller's live `/peer` list (status, version, latency, paths) |
 | `remote_moon_plan` | read | The exact remote command a moon creation would run, plus a digest |
-| `remote_host_set` | write | Add/update a remote host; writes the private key to a `0600` file |
+| `remote_host_set` | write | Add/update a remote host; generates a dedicated key pair when none is stored and returns the public key (pasting a private key still works for API callers) |
 | `remote_host_del` | write | Remove a remote host and its key file |
 | `remote_network_set` | write | Create or update a network on the remote controller |
 | `remote_network_del` | write | Delete a network on the remote controller |
@@ -74,7 +77,8 @@ make package/luci-app-zerotier/compile
 ```
 htdocs/luci-static/resources/view/zerotier/
 ├── general.js          # Settings page (enable, NAT, networks, advanced)
-└── info.js             # Info page (identity, networks table, peers table, ping)
+├── info.js             # Info page (identity, networks table, peers table, ping)
+└── remote.js           # Remote Controller page (hosts, networks, member table)
 
 root/usr/libexec/rpcd/
 └── luci-zerotier       # RPC daemon (status, networks, identity, peers, ping)
@@ -86,6 +90,7 @@ root/etc/uci-defaults/
 └── luci-zerotier       # Install/upgrade migrations, defaults seeding, cleanup
 
 root/usr/bin/
+├── zerotier-remote.sh  # Remote Controller transport (SSH tunnel, controller API)
 └── zerotier-sync.sh    # Runtime-state persistence (mirror of daemon state dirs)
 
 root/etc/zerotier/
@@ -94,6 +99,8 @@ root/etc/zerotier/
 root/usr/share/rpcd/acl.d/     # ACL groups (UCI access + RPC methods)
 root/usr/share/ucitrack/       # Reload-on-apply registration
 root/lib/upgrade/keep.d/       # Sysupgrade backup list (/etc/zerotier*)
+po/zh_Hans/                    # Simplified Chinese translation + gen_tr.py (regenerates the client catalog)
+htdocs/luci-static/zerotier/   # Client-side translation catalog (generated, see po/zh_Hans/gen_tr.py)
 ```
 
 ## Firewall Rules (when NAT=1)
@@ -133,8 +140,12 @@ controller's **admin token on the wire in cleartext on every request**, from a
 residential IP that changes. So instead the router forwards a loopback port:
 
 ```
-127.0.0.1:<local_port>  --SSH-->  127.0.0.1:<controller_port>
+127.0.0.1:<per-invocation port>  --SSH-->  127.0.0.1:<controller_port>
 ```
+
+The local end is chosen per call rather than configured, so two requests to the
+same controller never contend for it (see the changelog for what that cost
+before).
 
 The daemon sees a loopback peer and short-circuits to allowed. The controller
 therefore needs **no configuration change at all** and stays firewalled to
@@ -202,6 +213,464 @@ stderr and continues. Two consequences are handled explicitly:
 - The controller **rules editor** is out of scope by design.
 
 ## Changelog
+
+### v2.2-r49
+
+**Deauthorization verified end to end, and a proper trash can**
+
+- **Kick/rejoin cycle confirmed on a real member** (`017c6a82b7`, test
+  controller): `authorized: true → false → true` all return `code: 0` with no
+  anomalies. After the kick its IP stays in the member record, and re-auth
+  restores *the same address* (`192.168.192.69`) with no reassignment needed.
+  IP persistence across revoke/restore is exactly what the r36 measurement
+  had predicted.
+- **The deauthorize icon is now a trash can**, drawn inline as SVG (can with
+  lid and three stripes), instead of the bare `✕`. ztncui uses
+  `glyphicon-trash`, but this LuCI theme ships no Bootstrap Glyphicons, so
+  the glyph is drawn instead of loading a font. Verified in a real browser:
+  SVG present, no `✕` left, sort and layout regressions intact -- 5/5.
+- Correcting an earlier audit note: `allowManaged`, `allowGlobal`,
+  `allowDefault`, `allowDNS` are **client-side flags**, already present as
+  `form.Flag` rows in `general.js` basic settings. They are per-client
+  preferences, not controller-managed network config, so they do not belong
+  in the remote controller's network editor. Nothing to add there.
+- Icon refinement (no release bump): the trash can gains a lid handle and
+  its three stripes are punched through the can body with
+  `fill-rule="evenodd"`, so the background shows through -- matching
+  ztncui's `glyphicon-trash` look. Verified in-browser (9/9) and visually
+  at 96px and 24px.
+- Row sizing (no release bump): the member list now renders at the theme's
+  heading scale instead of argon's shrunken table size (0.75rem). The
+  table is wrapped in an `h5` and references it with `font-size:1em`, so
+  no pixel size is hardcoded -- if the theme changes its h5, the rows
+  follow. The trash-can icon scales the same way (`width/height:1em`),
+  like ztncui's glyphicons. The scroll min-width grows to 1400px for the
+  larger font; collision-free at the 1400px boundary (11/11 in-browser,
+  screenshots at 820/1400/1700px).
+- Audit fixes (no release bump): the member remove button now reports
+  failures with a notification instead of silently reloading; the remote
+  host label is validated (line breaks/control characters rejected --
+  UCI values cannot hold them, and the byte-count comparison is used
+  because grep can never see `\n`, its own line delimiter); CJK labels
+  pass untouched. Verified end to end on-device via ubus.
+- Icon redesign (no release bump): the trash can is now the operator's
+  hand-tuned stroke geometry (viewBox 100x110, 4.5-unit round strokes,
+  open body, three inner lines) rendered at 1.25em (20px at the current
+  16px row font). Single adaptation from the supplied SVG: the stroke
+  follows `currentColor` instead of hard black so the glyph stays visible
+  under the dark theme.
+- Host list polish (no release bump): each configured host's clickable
+  name now renders at the page-title scale -- it is a real h2 (argon:
+  1.25rem, same as the "ZeroTier - Remote Controller" heading) with only
+  the card chrome (padding/white background/shadow) neutralised inline,
+  so typography stays the theme's. The monospace connection line below
+  is unchanged, and host blocks gain margin-bottom so consecutive hosts
+  no longer touch.
+- Add-host flow redesigned (no release bump): pasting an SSH private key
+  into the browser is gone. Saving an SSH-mode host with no stored key now
+  generates a dedicated ed25519 pair on the router (dropbear's ssh-keygen
+  compat binary, verified present in every default OpenWrt image via the
+  dropbear package's unconditional ALTERNATIVES entry) and returns the
+  public half, which a modal shows as a ready-to-copy
+  `echo '<pub>' >> ~/.ssh/authorized_keys` command -- the operator runs it
+  on the remote host, which they already have their own access to. The
+  private half never crosses the browser. Editing a host shows its stored
+  public key instead. The controller-port field is likewise gone from SSH
+  mode: with nothing stored, the helper reads the remote daemon's
+  `zerotier-one.port` over the same SSH access (the controller API shares
+  that port), commits the finding to UCI, and every later call reads it
+  like a typed value. Direct mode still requires the port (no SSH to
+  discover with). Verified end to end on-device: key generation, clean-HOME
+  authentication with the generated key, controller read through the app
+  stack, and the discovered port (27893) landing in UCI. 32/32 in-browser.
+- Semantics confirmed (no release bump): the trash can and the
+  authorized checkbox are DELIBERATELY different. The checkbox posts
+  `{authorized:false}` only -- name and IP assignments survive the
+  revoke/restore cycle. The trash can posts a full reset
+  (`name:'', authorized:false, ipAssignments:[]...`): the member record
+  itself is never deleted (the controller's DELETE endpoint is not used),
+  but its name and assigned IPs are wiped. Both keep the "this node once
+  joined" memory; only the trash also clears the metadata. Confirmed as
+  intended by the operator -- do not "unify" them in future audits.
+
+### v2.2-r48
+
+**"Detail for network" below the members table, matching ztncui**
+
+- Every network page now ends with a **Detail for network** section: all fields
+  of the controller's network object in key order -- `authTokens`,
+  `authorizationEndpoint`, `capabilities`, `clientId`, `creationTime`, `dns`,
+  `enableBroadcast`, `id`, `ipAssignmentPools`, `mtu`, `multicastLimit`,
+  `name`, `nwid`, `objtype`, `private`, `remoteTraceLevel`,
+  `remoteTraceTarget`, `revision`, `routes`, `rules`, `rulesSource`,
+  `ssoEnabled`, `tags`, `v4AssignMode`, `v6AssignMode`. It mirrors ztncui's
+  member detail, but for the network itself. Built entirely from the cached
+  `netsById` objects that `network-list` already returns, so it costs no RPC.
+- Verified in a real browser: the section is present below the members table
+  with revision, creationTime, pools, routes, rules, and v4AssignMode, plus
+  layout and sort regressions -- **10/10**.
+
+### v2.2-r47
+
+**Two ways to reach a controller: SSH, and ZeroTier-direct**
+
+- **Every host can now be reached over the ZeroTier network itself.** A
+  ZeroTier controller daemon listens on 0.0.0.0, and any member of the same
+  network may call its API with just the auth token -- provided
+  `allowManagementFrom` covers the caller (loopback only by default). Direct
+  access measures ~0.15s per call against ~1.2s for the merged SSH connection,
+  roughly 8x faster.
+- **New host access mode in the editor:** `SSH tunnel` (the existing path) or
+  `ZeroTier direct` (controller ZT address + port + API token, stored with the
+  same 0600 discipline as the SSH key). Field visibility follows the mode;
+  the host row shows a `[Direct]` or `[SSH]` badge.
+- **SSH-mode hosts upgrade themselves automatically.** Once an SSH tunnel is
+  up, the helper discovers the controller's ZeroTier addresses from its own
+  member records (each network id begins with the controller's 10-hex node
+  address), gates every candidate through the local network subnets, and on
+  the first 200 persists the token and writes a direct marker. Every later
+  call goes direct; a transient failure falls back to SSH for that call
+  without discarding the marker. The safety gate is load-bearing: a candidate
+  outside the router's own ZeroTier subnets is never contacted, because
+  probing a public address would send the controller token to the internet in
+  cleartext -- the exact reason this project tunnels in the first place.
+- Verified on-device against both the production controller and the test
+  controller: explicit direct mode (read and write, including a rename with
+  spaces), and the full auto-upgrade cycle -- probe writes the marker, direct
+  takes over (~0s), a corrupted marker falls back to SSH with the marker
+  preserved, then recovers. Browser harness: badges, editor mode toggling,
+  placeholder switching, save parameter passing, plus the r43 sort
+  regression -- 12/12.
+- Semantics pinned against ZeroTier source (1.14.2 and 1.16.2 identical):
+  loopback always allowed; `allowManagementFrom` entries are CIDR/bit-mask
+  containment checks; **a bare IP is netmask 0 = allow-all** (not least
+  privilege), `/32` is an exact single host. Production now runs
+  `allowManagementFrom = ["192.168.192.32/32"]` -- only this router and
+  loopback may call the production controller. Note `systemctl restart` on
+  these hosts does not reliably swap the daemon (a 5h37m-CPU zombie kept
+  serving the old config); stop + kill + start is required.
+
+### v2.2-r46
+
+**ztncui parity: clickable host label, member detail, IP management**
+
+- **The host label is now clickable** and shares one handler with the Manage
+  button -- click opens the detail panel (button reads *Hide*), click again
+  closes it (button reads *Manage*). One shared function, so the two paths
+  can never disagree about the panel's state.
+- **Member IDs now look like Network IDs**: a plain monospace link on the page
+  background, no white code-chip. Clicking one opens a ztncui-style read-only
+  *member detail*: every field of the controller's member record in key order,
+  then the live peer object pretty-printed -- entirely from the cached model,
+  so it costs no RPC.
+- **Clicking an IP opens a ztncui-style manager** instead of editing a
+  comma-separated string: member name and ZeroTier address on top, one row
+  per IP with its own Delete, one input row with Add, and the network's
+  managed routes read-only below. The ZeroTier API replaces `ipAssignments`
+  wholesale, so Delete commits current-minus-row and Add commits
+  current-plus-one -- a much better match for what the controller can
+  actually do than a free-form string. The old inline editor is gone.
+- The harness caught a real scoping bug before it shipped: the Add input
+  lived inside the paint closure, so the Add handler could not see it and
+  would have thrown on first use. After the fix, verified in a real browser:
+  label toggle, detail fields, ID styling, delete/add/invalid-IP handling,
+  route display and repaint, plus the r43/r44 regression suites -- **25/25**.
+
+### v2.2-r45
+
+**A packaging regression that only bites on fresh installs**
+
+- `zerotier-remote.sh` was committed `100644`, so every `git clone` based
+  build installed `/usr/bin/zerotier-remote.sh` **non-executable**. Every
+  scp deployment in this project chmod'd it explicitly afterwards, which is
+  why the bug stayed invisible until the first full firmware build+install --
+  where rpcd's `[ ! -x ]` guard then reported the file as *missing*. The file
+  was never missing; it was present and unusable. It is now committed
+  `100755`.
+- The rpcd guard now distinguishes the two cases: *"zerotier-remote.sh is
+  missing"* when the file is absent, *"zerotier-remote.sh is not executable
+  (installed 0644; it must be 0755)"* when it is present but unusable, so the
+  next occurrence is diagnosable in seconds rather than a search.
+- Note the hotplug script at `root/etc/hotplug.d/net/99-luci-zerotier` is
+  deliberately left at `0644`: OpenWrt's `/sbin/hotplug-call` *sources* files
+  (`[ -f $script ] && . $script`), it never execs them, so its mode is
+  correct as-is.
+
+### v2.2-r44
+
+**Layout: working content first**
+
+- **"How remote management works" moved to the bottom of the page.** It is
+  explanatory text, not daily tooling; the page now opens on the configured
+  hosts instead.
+- **Inside an expanded host the order is Networks → Moon → Diagnostics.**
+  Viewing the members of a configured network is the daily task for a real
+  administrator, so the least-frequently-needed panel comes last.
+- **Each Network ID is now a clickable link that behaves exactly like the
+  Members button.** Both go through one shared handler -- click to open the
+  member table, click again to close -- so the two paths cannot drift apart.
+  No new translatable strings: the link's title reuses the existing
+  "Members" msgid.
+- Verified in a real browser driving the real view code: page section order,
+  host detail order, ID-click opens and closes the members panel identically
+  to the button, plus the r43 sort regression suite -- 10/10.
+
+### v2.2-r43
+
+**Sortable member columns**
+
+- **Every member column is sortable.** Click a header for ascending, click it
+  again for descending, click another column for ascending on that one. The
+  active column carries ▲/▼. Sorting reads the cached model, never the
+  controller -- the same rule as the filter, so no click costs an SSH
+  round-trip.
+- IP assignment sorts **numerically** (192.168.192.9 &lt; .30 &lt; .100), not
+  lexicographically. Names sort with the browser's `zh` collation, which puts
+  Han characters first in pinyin order and Latin after -- the first harness
+  draft asserted the opposite and the browser caught it; Node's full-ICU
+  agreed with the browser. Members with no name, no address, or no connection
+  always sort last, in both directions.
+- 已授权 / 主动桥接 ascending puts the unchecked first (0 before 1); peer
+  status orders CONTROLLER → ONLINE → OFFLINE; latency fastest-first.
+- The sort survives the filter and the manual Refresh; the per-member
+  read-back still repaints one row in place, so an edit never reflows the
+  table out from under the cursor.
+- Verified in a real browser driving the real view code over deliberately
+  scrambled fixture data: 10/10 assertions -- default id order, IP asc/desc,
+  name asc/desc, status, latency, bridge, authorized, and filter+sort
+  interplay. Two of the first failures were the harness's own wrong
+  expectations (zh collation order and stable-sort order); the code was
+  right, the expectations were corrected.
+
+### v2.2-r42
+
+**Simplified Chinese, end to end**
+
+- **227 strings translated** (104 inherited from the original app's partial
+  catalog, 123 new -- the entire Remote Controller page had never been
+  translated). One po, two delivery paths, because on this firmware
+  translation reaches the user through two different mechanisms that were
+  both broken for this app.
+- **The server path**: the ucode dispatcher loads `<domain>.<lang>.lmo` from
+  `/usr/lib/lua/luci/i18n/` per request and translates menu titles with it.
+  This app had no `.lmo`, so its menu entries were the lone English items in
+  an otherwise Chinese menu. The `po2lmo` tool no longer exists at any
+  fetchable upstream path, so the binary format was reverse-engineered from
+  the firmware's own `base.zh-cn.lmo`: 16-byte big-endian index entries
+  `(hash, 1, offset, length)`, sorted by hash, plural expression at hash 0,
+  trailing u32 = index offset. Verified against six known pairs (Log in→登录,
+  Dismiss→忽略, …) before anything was built with it.
+- **The client path**: JS views translate through cbi.js's `_()`, which looks
+  up `window.TR[sfh(trimws(s))]` -- and on this firmware **nothing ever
+  populates window.TR**. Not the dispatcher, not the header templates, not
+  any theme asset; the login page is Chinese only because it renders
+  server-side. So the app now ships its own catalog (`tr-zh-cn.js`, keys in
+  the exact hex form cbi.js hashes) and installs it from each view before
+  the first string is needed, gated on the document's language. Idempotent
+  and harmless on firmware that grows a bridge.
+- Verified with the router's **real cbi.js `_()`/`sfh` code** run against
+  the generated catalog: 226 of 227 round-trip exactly (the 227th is
+  `Remove`/`Remove ` colliding under trimws -- same word, trailing space).
+  That harness is also what caught the first attempt shipping a broken
+  catalog: the keys were decimal where cbi.js hashes hex, and an empty
+  intermediate got deployed before the check existed. The check runs last
+  now, not first.
+- `po/zh_Hans/gen_tr.py` regenerates the client catalog from the po
+  (idempotent; committed so the next string addition does not need the
+  reverse-engineering again).
+
+### v2.2-r41
+
+**Three hardening items from the review, one honestly retired**
+
+- **ctl-get and peer-list embedded whatever the controller returned, raw.** A
+  hostile or hijacked controller could close the JSON envelope early and
+  inject top-level fields -- `code`, `body`, `error` -- into the page. Both now
+  route through `r_emit_val`: a body that is not one complete JSON value ships
+  as an escaped STRING, which cannot add structure. `r_json_ok` generalised
+  from object-only to object-or-array, because both are real controller
+  responses. Verified by an adversarial unit pass against the deployed
+  function: envelope breakout, trailing garbage, truncation, and
+  type-mismatched closers all rejected; strings that merely contain braces
+  pass untouched. One test in that pass initially failed because the "hostile"
+  body written for it, `{"]":1}`, is legal JSON -- the key IS the string
+  `"]"`. The function was right; the test was wrong.
+- **A browser-supplied section name could name any `zerotier.*` UCI section**,
+  and its options would be read as connection parameters. `r_load` now
+  requires the section's type to be `remote`, which uci reports directly.
+- **The forwarding port mixes a random uuid in with the pid.** Honest framing:
+  since r40, readiness is our own ssh's stdout, so a pre-bound port costs one
+  retry and nothing more -- the port-hijack finding from the review is already
+  dead by construction, not by this. The entropy is defence in depth against
+  a forced-retry nuisance.
+
+### v2.2-r40
+
+**One ssh connection per call**
+
+- **Every remote call used to open two ssh connections**: the tunnel, then a
+  second one to read the auth token. They are merged -- the tunnel's ssh now
+  runs `printf "X-ZT1-Auth: "; sudo -n cat authtoken.secret; sleep 60`, so the
+  token arrives on the same connection that carries the forward, and ssh only
+  runs commands after the forward is bound: a non-empty header file means THIS
+  tunnel is live. That replaces the second connection and the readiness probe
+  together. Measured on the production host: **2.39-2.81s down to 1.30-1.84s**
+  per call, and three concurrent calls -- which failed against the remote
+  sshd's `MaxStartups 10:30:100` when they meant six connections -- now pass
+  reliably at three.
+- **The probe this replaces trusted any listener on the port.** A local
+  process that pre-bound the pid-derived port could answer the readiness curl,
+  receive the `X-ZT1-Auth` token and feed crafted JSON into the page. The
+  stdout of our own ssh cannot be faked, so the interception finding from the
+  r38-r39 review is dead by construction rather than by patching.
+- The token now travels `ssh stdout -> 0600 mktemp file -> curl -H @file` and
+  never appears on a process command line (world-readable through `/proc`
+  before) nor in a shell variable.
+- The first attempt of this merge broke production, and reading the diff did
+  not catch it: the token read must run under `sudo -n` exactly as `rrsh`
+  always ran it, because on the production host the token is not readable by
+  the ssh user. The on-device re-test caught it -- plain `cat` worked against
+  the root-login test box and 401'd against production.
+- **Orphaned tunnels are bounded.** `ssh -N` never exits on its own, and a
+  helper killed outright cannot clean up after itself; ten orphans had
+  accumulated during earlier testing. The trailing `sleep 60` ends the session
+  on its own -- measured: a helper SIGKILLed mid-read left an orphan that
+  lived exactly 60s -- and the leaked header file (it holds the token) is
+  swept by the next call, which checks the pid embedded in the file's name
+  against `/proc`.
+
+### v2.2-r39
+
+**A failed member read used to look like success**
+
+- **A network whose every member read failed rendered as "No members have
+  joined this network yet."** `member-list` skipped unreadable members and
+  emitted an empty array with code 200, which the page could only read as an
+  empty network -- the exact failure `network-list` reports through its
+  `skipped` list. `member-list` now reports the same way, the table's counter
+  reads `shown / known` where known counts unreadable members, and a total
+  failure draws an error instead of an empty-network notice.
+- **The Refresh button could lie twice.** A failed refresh silently kept the
+  old rows -- correct -- but still moved the *updated* timestamp, presenting
+  stale data as fresh. The stamp now only moves when the member list actually
+  replaced the table, and a failed refresh says so instead of saying nothing.
+- **`r_tunnel_up` had no overall budget.** Eight retries of a twelve-poll loop
+  against a black-holed host could burn ~96s -- three times the ~30s rpcd
+  abandonment this project has measured on-device -- turning a clean failure
+  into a client timeout while the helper churned on after rpcd gave up. The
+  whole function is now bounded by `R_SSH_TIMEOUT`, checked while polling.
+- Documentation caught up with code: the RPC methods table gains the r38
+  `remote_network_list` row, the r36 changelog split turns out to have
+  *copied* its bullets into r36 instead of moving them (the r35 entry claimed
+  r36's work as its own -- now deduplicated), and the File Structure section
+  finally lists `remote.js` and `zerotier-remote.sh`, which it had omitted
+  since r33.
+
+### v2.2-r38
+
+**One tunnel per call, and members no longer read one at a time**
+
+- **Every remote call shared one local forwarding port.** `local_port` came from
+  UCI — a single value per host — while the page fires two calls at once for the
+  members table and one per network for the list. The loser's `ssh -L` died with
+  `Address in use`, but its readiness probe then reached the *winner's* tunnel
+  and reported success, so when the winner tore the tunnel down the loser read
+  an empty body: **2 of 6 concurrent runs** produced a members table that was
+  empty or missing entirely, with no error shown. Retrying another port cannot
+  fix that, because the borrow happens before any retry. The port is now derived
+  from the pid, which makes concurrent calls disjoint by construction, and
+  `r_tunnel_up` walks forward a port at a time if one is somehow taken. The
+  `local_port` UCI option is removed with it — nothing in the UI ever set it.
+- **The members table read its 30 members in 30 sequential requests.** Each read
+  is cheap; the round trips were not. Issued six at a time through the single
+  forwarded port, a 30-member production network went from **15.2s to 2.8s**,
+  and the page's slowest step became the same as its fastest. Output was
+  compared field by field against the controller's own records: no member
+  missing, none extra, no field differing.
+- **The network list asked for one detail per network**, each its own tunnel and
+  token read — the same N+1 `member-list` exists to avoid. A new `network-list`
+  subcommand fetches every detail through one tunnel, and a network whose read
+  fails is now **named on screen** instead of silently missing from the table.
+- A bare `wait` also waits for the tunnel, which is a child of the same shell
+  and does not exit until it is killed, so the first version of the parallel
+  read blocked until the call timed out — 30s and an empty body. Each curl is
+  now waited on by pid.
+- The staging directory the parallel read needs is removed by a trap rather than
+  at the end of the success path, because `r_die` exits and `rpcd` abandons a
+  call that runs long. Verified against a build with the trap removed, which
+  leaks on `SIGTERM`.
+- **Known ceiling, unchanged and pre-existing:** three concurrent calls (six SSH
+  connections) start failing against a host whose sshd has the default
+  `MaxStartups 10:30:100`. An A/B against the previous release fails equally at
+  that level, so this is the remote host's connection throttle, not the port
+  scheme. The page issues at most two at a time, where this release measures
+  zero failures over many rounds. Each call still opens two SSH connections
+  (tunnel, then the token read); folding those into one would halve the
+  pressure, at the cost of reworking how the token is fetched.
+
+### v2.2-r37
+
+**A name with a space in it could not be saved at all**
+
+- **The RPC layer built a command line as a string and let the shell split it
+  back into arguments.** `rpcd` collected the validated fields into `_args` and
+  invoked the helper as `zerotier-remote.sh $_args`, with an inline comment
+  asserting that the split was safe because every field had been validated. That
+  was true of the section name, the network id and the member id -- and false of
+  `body`, which is free-form JSON handed over by the browser. The moment a body
+  contained a space the shell split it in two, the helper's `'{'*'}'` guard saw
+  only the first fragment, and the call was rejected with *member body must be a
+  JSON object*. Nothing was written, and the message named the wrong culprit.
+  The arguments are now built with `set --` and passed as `"$@"`, so each one
+  reaches the helper intact.
+  This was not an edge case. Of the 29 named members on the production network,
+  **28 have a space in their name**; the only one that could be renamed was the
+  only one that had none. Every other rename has been failing this way, and the
+  reported symptom -- a rejected write -- is the mildest version of it.
+  `ctl-network-set` travels the same path, so network names with spaces were
+  broken identically.
+- **A failed rename left the rejected text sitting in the input**, which is
+  worse than the failure itself: the table showed the new name, so the edit
+  looked applied, and it was not. The value is now restored from the member
+  record when the write is rejected. The IP editor is deliberately left alone --
+  there an open editor holding your input for another attempt is the correct
+  behaviour, and Escape already reverts it.
+- Verified against a real controller rather than a stub: three names that all
+  broke the old path (a space, *consecutive* spaces, and an embedded escaped
+  quote) now read back byte-identical from the controller, while five malformed
+  bodies are still refused. The consecutive-space case is what rules out the
+  tempting one-line fix of rejoining the fragments with `$*` -- that would have
+  silently collapsed runs of spaces in a name.
+
+### v2.2-r36
+
+**Read back what changed, and wait for the address to actually arrive**
+
+- **Mutations re-read only the member that changed, and authorization is
+  special-cased because the address does not arrive with the response.**
+  Measured on a real 1.14.2 controller: the `authorized` flag flips within 1ms
+  and reads back immediately, but `ipAssignments` stays empty at +1s, +2s and
+  +4s and is populated at **+8s** -- the node has to re-fetch the network
+  configuration and come up before the controller assigns anything. Refetching
+  straight after the POST therefore always reads an empty list and looks like a
+  failure, so the row is marked *assigning address...* and re-read once after
+  11s. Revoking needs no wait: the state is already final, and the controller
+  keeps `ipAssignments` across a revoke/restore cycle untouched (verified on a
+  production member), so the address stays visible after de-authorizing, which
+  is what the reference UI shows too.
+- **The re-read is per member, not per table**, and that is a cost decision as
+  much as a UX one. Every remote call costs an SSH handshake of ~2.05s, and
+  that handshake -- not the member count -- is the cost: one member and 31
+  members both bottom out at ~2.05s, the extra 30 fetches adding ~0.6s
+  together. Re-reading one member alongside the peer list measures 2.06s with
+  almost no variance, against 2.59s (and 2.05-2.67s of jitter) for the full
+  list. Repainting a single row is also what keeps an input the user is typing
+  into, the filter text and the scroll position from being thrown away.
+- The members panel carries a manual **Refresh** and an *updated* timestamp.
+  The button deliberately does a full reload, unlike the per-member path: it
+  exists for the case where the same controller is being edited in another
+  tool, which is exactly why `ztncui` had to keep member names outside the
+  controller in the first place.
 
 ### v2.2-r35
 

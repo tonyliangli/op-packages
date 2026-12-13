@@ -8,13 +8,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=xkcptun
-PKG_VERSION:=1.09.561
-PKG_RELEASE:=3
+PKG_RELEASE:=18
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://codeload.github.com/liudf0716/$(PKG_NAME)/tar.gz/$(PKG_VERSION)?
-PKG_HASH:=skip
-PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
+PKG_SOURCE_PROTO:=git
+PKG_SOURCE_URL:=https://github.com/liudf0716/xkcptun.git
+PKG_SOURCE_DATE:=2026-12-04
+PKG_SOURCE_VERSION:=1098093d26cdc02a16327c4b3f3f5a0fa10e8c1b
+PKG_MIRROR_HASH:=skip
 
 PKG_MAINTAINER:=Dengfeng Liu <liudf0716@gmail.com>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -42,6 +42,15 @@ define Package/xkcptun/conffiles
 /etc/config/xkcptun
 endef
 
+CMAKE_OPTIONS += \
+	-DAUTO_INSTALL_DEPS=OFF
+
+CONFIGURE_VARS += \
+	XKCP_VERSION="$(PKG_VERSION)"
+
+MAKE_VARS += \
+	XKCP_VERSION="$(PKG_VERSION)"
+
 define Package/xkcptun/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/xkcp_client $(1)/usr/bin/xkcp_client
@@ -54,8 +63,5 @@ define Package/xkcptun/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/xkcptun.init $(1)/etc/init.d/xkcptun
 endef
-
-CMAKE_OPTIONS += \
-	-DAUTO_INSTALL_DEPS=OFF
 
 $(eval $(call BuildPackage,xkcptun))

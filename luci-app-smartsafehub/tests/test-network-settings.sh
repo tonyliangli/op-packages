@@ -22,19 +22,12 @@ for file in "$ROUTES" "$HASH_ROUTE" "$NAVIGATION" "$APP" "$HOME" "$README" "$FEA
 done
 
 grep -Fq "  | 'network'" "$ROUTES" || fail 'AppRoute must expose the combined network route'
-grep -Fq "route: 'network'" "$ROUTES" || fail 'combined network settings route must be registered'
-grep -Fq "hash: '#network'" "$ROUTES" || fail 'combined network settings route must use #network'
 grep -Fq "label: '네트워크'" "$ROUTES" || fail 'combined route label must be 네트워크'
 grep -Fq "title: '네트워크'" "$ROUTES" || fail 'combined page title must be 네트워크'
 if grep -Fq "route: 'wan'" "$ROUTES" || grep -Fq "route: 'lan'" "$ROUTES"; then
 	fail 'WAN and LAN must not remain as separate visible routes'
 fi
 
-grep -Fq "'#network': 'network'" "$HASH_ROUTE" || fail '#network must resolve to combined network settings'
-grep -Fq "'#wan': 'network'" "$HASH_ROUTE" || fail 'legacy #wan must remain compatible'
-grep -Fq "'#lan': 'network'" "$HASH_ROUTE" || fail 'legacy #lan must remain compatible'
-grep -Fq "{ label: 'Network', routes: ['network', 'wifi', 'iptv', 'devices'] }" "$NAVIGATION" || \
-	fail 'Network sidebar must expose a single combined settings item'
 grep -Fq "case 'network':" "$NAVIGATION" || fail 'combined network item must have an icon'
 if grep -Fq "case 'wan':" "$NAVIGATION" || grep -Fq "case 'lan':" "$NAVIGATION"; then
 	fail 'sidebar icon routing must not retain separate WAN/LAN entries'
@@ -45,7 +38,9 @@ grep -Fq "const lan = useLan(route === 'home' || route === 'network');" "$APP" |
 grep -Fq "case 'network':" "$APP" || fail 'App must render the combined network route'
 grep -Fq 'aria-label="인터넷 연결 설정"' "$APP" || fail 'combined page must keep a distinct WAN region'
 grep -Fq 'aria-label="내부 네트워크 설정"' "$APP" || fail 'combined page must keep a distinct LAN region'
-grep -Fq 'class="mt-8 min-w-0 border-t border-slate-200 pt-8"' "$APP" || fail 'WAN and LAN regions must have a clear visual boundary'
+grep -Fq "hidden={tabs.network !== 'internet'}" "$APP" || fail 'WAN tab must hide while LAN is active'
+grep -Fq "hidden={tabs.network !== 'lan'}" "$APP" || fail 'LAN tab must hide while WAN is active'
+grep -Fq "href: '#network/lan'" "$APP" || fail 'LAN tab should have a linkable URL'
 grep -Fq '<WanPage' "$APP" || fail 'combined page must reuse the WAN settings implementation'
 grep -Fq '<LanPage' "$APP" || fail 'combined page must reuse the LAN settings implementation'
 grep -Fq "if (route === 'network')" "$APP" || fail 'combined route must have an explicit global refresh path'

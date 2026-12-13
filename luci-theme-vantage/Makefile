@@ -4,20 +4,20 @@
 #
 # This is free software, licensed under the GNU General Public License,
 # version 3 or (at your option) any later version.
-# Original work; see NOTICE.
+# Original work, with one font of another licence; see NOTICE.
 #
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-vantage
-PKG_VERSION:=1.0.1
-PKG_RELEASE:=2
-PKG_LICENSE:=GPL-3.0-or-later
+PKG_VERSION:=1.3.6
+PKG_RELEASE:=74
+PKG_LICENSE:=GPL-3.0-or-later OFL-1.1
 
 LUCI_TITLE:=Vantage theme
 LUCI_DESCRIPTION:=A console-style LuCI theme: icon rail with flyouts, \
 	breadcrumb, page tabs, Ctrl+K command palette, light and dark modes.
-LUCI_DEPENDS:=+luci-base
+LUCI_DEPENDS:=+luci-base +luci-app-vantage +luci-app-vantage-traffic
 LUCI_MAINTAINER:=anothaDev <10740588+anothaDev@users.noreply.github.com>
 LUCI_URL:=https://github.com/anothaDev/luci-theme-vantage
 
@@ -34,8 +34,17 @@ LUCI_MINIFY_CSS:=0
 LUCI_BASENAME:=vantage-theme
 PKG_PO_VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)
 
+# Appearance for every browser (Appearance under the colour-theme button)
+define Package/luci-theme-vantage/conffiles
+/etc/config/vantage_theme
+endef
+
 define Package/luci-theme-vantage/postrm
 #!/bin/sh
+# opkg (24.10) also runs the old package's postrm on an upgrade, as
+# "postrm upgrade <new version>": the theme stays then (PKG_UPGRADE too,
+# should a package manager mark an upgrade only that way)
+[ "$${1:-}" != upgrade ] && [ "$${PKG_UPGRADE:-}" != 1 ] || exit 0
 [ -n "$${IPKG_INSTROOT}" ] || {
 	# never leave LuCI pointing at a theme that is gone: fall back to
 	# Bootstrap when it is registered, else to any other registered theme
@@ -46,6 +55,8 @@ define Package/luci-theme-vantage/postrm
 		[ -z "$$alt" ] || uci -q set luci.main.mediaurlbase="$$alt"
 	fi
 	uci -q delete luci.themes.Vantage
+	# the login page's switch (docs/INSTALL.md, Troubleshooting) is the theme's
+	uci -q delete luci.main.vantage_https
 	uci -q commit luci
 }
 exit 0

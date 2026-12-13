@@ -71,6 +71,11 @@ return view.extend({
 			_('The API secret. Leave empty to allow the panel only from this router; ' +
 			  'set it to open the panel from other LAN devices.'));
 		o.password = true;
+		o.validate = function(sectionId, value) {
+			if (!value || (!/[^\x20-\x7e]/.test(value) && !value.endsWith(' ')))
+				return true;
+			return _('Use printable ASCII characters without trailing spaces.');
+		};
 
 		o = s.taboption('advanced', form.Value, 'config_file', _('Configuration file'),
 			_('Fixed path used by the managed service; edit it in the Configuration tab.'));
@@ -82,6 +87,10 @@ return view.extend({
 			_('GeoIP databases, caches and downloaded rule sets are kept here.'));
 		o.default = '/etc/meow';
 		o.readonly = true;
+		o.rmempty = false;
+
+		o = s.taboption('advanced', form.Flag, 'low_memory', _('Low-memory mode'),
+			_('Reclaim unused allocator pages eagerly after traffic bursts (for 128–256 MiB RAM routers; trades CPU for lower post-burst memory).'));
 		o.rmempty = false;
 
 		s = m.section(form.NamedSection, 'tproxy', 'transparent', _('Transparent proxy'),
@@ -145,9 +154,8 @@ return view.extend({
 		o.depends('dns_hijack', '1');
 
 		o = s.taboption('advanced', form.Flag, 'ipv6', _('Proxy IPv6'),
-			_('Also proxy IPv6 TCP. Leave off with fake-ip, which hides IPv6 answers.'));
+			_('Also proxy IPv6 traffic (TCP, plus UDP in TPROXY mode). Leave off with IPv4-only fake-ip.'));
 		o.rmempty = false;
-		o.depends('mode', 'redirect');
 
 		o = s.taboption('advanced', form.DynamicList, 'bypass', _('Never proxy these destinations'),
 			_('Extra networks (CIDR, e.g. 203.0.113.0/24) that always go direct, on top of private and reserved ranges.'));

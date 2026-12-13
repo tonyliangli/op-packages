@@ -1,0 +1,109 @@
+{
+	"luci-app-adblock": {
+		"description": "Grant access to LuCI app adblock",
+		"write": {
+			"ubus": {
+				"file": [
+					"write"
+				],
+				"uci": [
+					"add",
+					"set",
+					"delete",
+					"rename",
+					"order",
+					"commit",
+					"apply",
+					"confirm",
+					"revert"
+				]
+			},
+			"uci": [
+				"adblock"
+			],
+			"file": {
+				"/etc/adblock/adblock.allowlist": [
+					"write"
+				],
+				"/etc/adblock/adblock.blocklist": [
+					"write"
+				],
+				"/etc/adblock/adblock.iplist": [
+					"write"
+				],
+				"/var/run/adblock/*": [
+					"write"
+				],
+				"/tmp/run/adblock/*": [
+					"write"
+				],
+				"/etc/init.d/adblock reload": [
+					"exec"
+				],
+				"/etc/init.d/adblock restart": [
+					"exec"
+				],
+				"/etc/init.d/adblock suspend": [
+					"exec"
+				],
+				"/etc/init.d/adblock resume": [
+					"exec"
+				],
+				"/etc/init.d/adblock stop": [
+					"exec"
+				],
+				"/etc/init.d/adblock nftreload": [
+					"exec"
+				],
+				"/etc/init.d/adblock report gen *": [
+					"exec"
+				],
+				"/etc/init.d/adblock search *": [
+					"exec"
+				]
+			}
+		},
+		"read": {
+			"file": {
+				"/etc/adblock/*": [
+					"read",
+					"list"
+				],
+				"/var/run/adblock/*": [
+					"read",
+					"list"
+				],
+				"/tmp/run/adblock/*": [
+					"read",
+					"list"
+				],
+				"/etc/init.d/adblock report json *": [
+					"exec"
+				],
+				"/usr/sbin/tcpdump": [
+					"read"
+				],
+				"/usr/bin/tcpdump": [
+					"read"
+				]
+			},
+			"ubus": {
+				"file": [
+					"read",
+					"stat",
+					"list"
+				],
+				"uci": [
+					"get",
+					"changes"
+				],
+				"log": [
+					"read"
+				]
+			},
+			"uci": [
+				"adblock"
+			]
+		}
+	}
+}

@@ -1,14 +1,14 @@
 msgid ""
 msgstr ""
-"PO-Revision-Date: 2024-11-09 08:59+0000\n"
-"Last-Translator: Mac Mac <nofxmac@gmail.com>\n"
+"PO-Revision-Date: 2026-11-30 07:22+0000\n"
+"Last-Translator: Sotiris Zampras <sotiris@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Greek <https://hosted.weblate.org/projects/openwrt/"
 "luciapplicationsfrps/el/>\n"
 "Language: el\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1;\n"
-"X-Generator: Weblate 5.8.2\n"
+"X-Generator: Weblate 2026.12.dev0\n"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:1000
 msgid "Access Control"
@@ -52,7 +52,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:996
 msgid "Authentication"
-msgstr "Εξουσιοδότηση"
+msgstr "Έλεγχος ταυτότητας"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:247
 msgid "Authentication method"
@@ -126,7 +126,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:274
 msgid "Disabled"
-msgstr "Απενεργοποιημένο"
+msgstr "Ανενεργό"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:230
 msgid "Do not update traffic when TCPMUX passthrough is enabled."
@@ -202,7 +202,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:1021
 msgid "HTTP Plugin Settings"
-msgstr ""
+msgstr "Ρυθμίσεις πρόσθετου HTTP"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:799
 msgid "HTTP plugin URL must include a host."
@@ -264,7 +264,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:1002
 msgid "Log Settings"
-msgstr ""
+msgstr "Ρυθμίσεις καταγραφής"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:377
 msgid "Log level"
@@ -276,7 +276,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:373
 msgid "Log output"
-msgstr ""
+msgstr "Έξοδος καταγραφής"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:374
 msgid "Log output path or console."
@@ -320,7 +320,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:960
 msgid "NOT RUNNING"
-msgstr ""
+msgstr "ΕΚΤΟΣ ΛΕΙΤΟΥΡΓΙΑΣ"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:359
 msgid "OIDC audience"
@@ -392,7 +392,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:632
 msgid "Plugin operations"
-msgstr ""
+msgstr "Ενέργειες πρόσθετου"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:621
 msgid "Plugin path"
@@ -462,7 +462,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:960
 msgid "RUNNING"
-msgstr "ΕΚΤΕΛΕΙΤΕ"
+msgstr "ΣΕ ΛΕΙΤΟΥΡΓΙΑ"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:135
 msgid "Respawn when crashed"
@@ -514,7 +514,7 @@ msgstr ""
 
 #: applications/luci-app-frps/root/usr/share/luci/menu.d/luci-app-frps.json:11
 msgid "Server"
-msgstr ""
+msgstr "Διακομιστής"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:368
 msgid "Skip checking whether OIDC token issuer matches configured issuer."
@@ -527,7 +527,7 @@ msgstr ""
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:1003
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:1014
 msgid "Startup Settings"
-msgstr ""
+msgstr "Ρυθμίσεις εκκίνησης"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:233
 msgid "Subdomain host"
@@ -543,7 +543,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:489
 msgid "TCP mux"
-msgstr ""
+msgstr "Πολύπλεξη TCP"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:501
 msgid "TCP mux keepalive interval"
@@ -559,7 +559,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:998
 msgid "TLS / QUIC"
-msgstr ""
+msgstr "TLS / QUIC"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:423
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:543
@@ -626,7 +626,7 @@ msgstr ""
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:997
 msgid "Transport Settings"
-msgstr ""
+msgstr "Ρυθμίσεις μεταφοράς"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:241
 msgid "UDP packet size"
@@ -723,7 +723,7 @@ msgstr ""
 
 #: applications/luci-app-frps/root/usr/share/luci/menu.d/luci-app-frps.json:4
 msgid "frp"
-msgstr ""
+msgstr "frp"
 
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:963
 #: applications/luci-app-frps/htdocs/luci-static/resources/view/frps.js:970

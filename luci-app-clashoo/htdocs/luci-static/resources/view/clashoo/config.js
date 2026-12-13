@@ -152,7 +152,7 @@ var callSubscriptionUpdateStatus = rpc.declare({ object: 'luci.clashoo', method:
 var callSetSubscriptionUpdateSchedule = rpc.declare({ object: 'luci.clashoo', method: 'set_subscription_update_schedule', params: ['enabled', 'interval'], expect: {} });
 var callSetConfig     = rpc.declare({ object: 'luci.clashoo', method: 'set_config',          params: ['name'], expect: {} });
 var callDeleteCfg     = rpc.declare({ object: 'luci.clashoo', method: 'delete_config',       params: ['name', 'type'], expect: {} });
-var callUploadConfigChunk = rpc.declare({ object: 'luci.clashoo', method: 'upload_config_chunk', params: ['name', 'content', 'type', 'index', 'total'], expect: {} });
+var callUploadConfigChunk = rpc.declare({ object: 'luci.clashoo', method: 'upload_config_chunk', params: ['name', 'content', 'type', 'index', 'total', 'token'], expect: {} });
 var callReadOtherConfig = rpc.declare({ object: 'luci.clashoo', method: 'read_other_config',  params: ['name', 'type'], expect: {} });
 var callListTemplates = rpc.declare({ object: 'luci.clashoo', method: 'list_templates',      expect: {} });
 var callUploadTemplate= rpc.declare({ object: 'luci.clashoo', method: 'upload_template',     params: ['name', 'content'], expect: {} });
@@ -175,10 +175,13 @@ function uploadConfigContent(name, content, type) {
   var chunkSize = 24576;
   var total = Math.max(1, Math.ceil((content || '').length / chunkSize));
   var index = 0;
+  // 每次上传一个独立事务 ID：分片写进服务端同名暂存文件，最后一片才原子替换，
+  // 中断或多标签页同时上传都不会再写坏现有配置。
+  var token = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
   function sendNext() {
     var chunk = (content || '').slice(index * chunkSize, (index + 1) * chunkSize);
-    return L.resolveDefault(callUploadConfigChunk(name, chunk, type || '2', String(index), String(total)), {}).then(function (r) {
+    return L.resolveDefault(callUploadConfigChunk(name, chunk, type || '2', String(index), String(total), token), {}).then(function (r) {
       if (!r || !r.success)
         throw new Error((r && (r.message || r.error)) || _("Upload failed"));
       index++;
@@ -578,7 +581,7 @@ function createConfigEditor(mode) {
   });
   var host = E('div', { 'class': 'cl-cm-host', style: 'display:none' });
   var wrap = E('div', { 'class': 'cl-cm-wrap' }, [host, ta]);
-  var cm = null, usingCM = false;
+  var cm = null, usingCM = false, valueSeq = 0;
 
   function showTextarea(content) {
     usingCM = false;
@@ -598,11 +601,14 @@ function createConfigEditor(mode) {
     el: wrap,
     textarea: ta,
     setValue: function (content, readOnly) {
+      var seq = ++valueSeq;
       content = (content == null) ? '' : String(content);
       ta.readOnly = !!readOnly;
-      if (content.length > LARGE) { showTextarea(content); return; }
+      showTextarea(content);
+      if (content.length > LARGE) return;
       if (cm) { cm.setOption('readOnly', !!readOnly); showCM(content); return; }
       loadCodeMirror().then(function () {
+        if (seq !== valueSeq) return;
         if (!cm && window.CodeMirror) {
           cm = window.CodeMirror(host, {
             value: '', mode: mode,
@@ -615,7 +621,7 @@ function createConfigEditor(mode) {
             host.classList.add('cl-cm-dark');
         }
         if (cm) { cm.setOption('readOnly', !!readOnly); showCM(content); } else showTextarea(content);
-      }).catch(function () { showTextarea(content); });
+      }).catch(function () { if (seq === valueSeq) showTextarea(content); });
     },
     getValue: function () {
       return (usingCM && cm) ? cm.getValue() : ta.value;
@@ -1343,8 +1349,8 @@ return view.extend({
     o = s.option(form.ListValue, 'udp_mode', _("UDP Mode"));
     o.value('tun', 'TUN'); o.value('tproxy', 'TPROXY'); o.value('off', _("Off"));
     o = s.option(form.ListValue, 'stack', _("TUN Network Stack"));
-    o.value('system', 'System'); o.value('gvisor', 'gVisor'); o.value('mixed', 'Mixed');
-    o.description = _("TUN stack is used when either TCP or UDP mode is TUN.");
+    o.value('system', 'System'); o.value('gvisor', 'gVisor'); o.value('mixed', 'Mixed'); o.value('mips', 'Mips');
+    o.description = _("TUN stack is used when either TCP or UDP mode is TUN. System: kernel stack. gVisor / Mixed: userspace stack, needs a core built with <code>with_gvisor</code>. Mips: mihomo's own userspace stack (metacubex/mipstack), always available — pick it when gVisor is not in the core.");
     o = s.option(form.Flag, 'disable_quic_gso', _("Disable QUIC GSO"));
     o = s.option(form.Flag, 'block_quic', _("Block QUIC"));
     o.description = _("Reject proxied UDP 443 so some apps fall back to TCP. Try only when downloads or video stall.");
@@ -1571,7 +1577,9 @@ return view.extend({
 
     o = s.option(form.DynamicList, 'fake_ip_filter',    _("Fake-IP Filter Domains"));
     o.placeholder = '+.lan / geosite:cn / RULE-SET,cn_domain,real-ip';
-    o.description = _("Blocklist mode: enter domains or shorthand like <code>geosite:cn</code>. Rule mode: entries are converted to rule syntax automatically, such as <code>RULE-SET,xxx,real-ip</code> / <code>DOMAIN-SUFFIX,xxx,real-ip</code>; usually add <code>MATCH,fake-ip</code> at the end as fallback. <code>geosite:cn</code> becomes <code>RULE-SET,cn_domain,real-ip</code> via built-in cn.mrs acceleration (other <code>geosite:xxx</code> becomes <code>GEOSITE,xxx,real-ip</code>). Allowlist mode drops the shipped defaults (they mean the opposite there), so enter your own domains.");
+    o.description = _(`Blocklist (default): listed domains get a real IP — <code>+.lan</code>, <code>rule-set:cn_domain</code>, <code>geosite:cn</code>.<br>
+Allowlist: only listed domains get fake-IP.<br>
+Rule mode: every entry needs a <code>fake-ip</code> / <code>real-ip</code> action; Clashoo adds <code>real-ip</code> for you.`);
     o.depends('enhanced_mode', 'fake-ip');
     o.remove = function () {};
     o = s.option(form.DynamicList, 'default_nameserver', 'Bootstrap DNS');
@@ -1607,8 +1615,15 @@ return view.extend({
     o.value('nameserver', _("Domestic Upstream DNS"));
     o.value('direct-nameserver', _("Direct Domain Resolver"));
     o.value('proxy-server-nameserver', _("Proxy Node Domain Resolver"));
-    o.value('fallback', _("Overseas Encrypted DNS (anti-pollution)"));
+    /* fake-ip 先返回合成地址，fallback 这一角色会被 mixin 跳过，界面上要说清 */
+    var dnsFakeIpMode = (uci.get('clashoo', 'config', 'enhanced_mode') || 'fake-ip') === 'fake-ip';
+    o.value('fallback', dnsFakeIpMode
+      ? _("Overseas Encrypted DNS (no effect in fake-ip mode)")
+      : _("Overseas Encrypted DNS"));
     o.default = 'nameserver';
+    o.description = dnsFakeIpMode
+      ? _("Currently fake-ip: this role is skipped, the entry is saved but not used. Switch to redir-host to make it a secondary resolver.")
+      : _("redir-host mode: used as a secondary encrypted resolver.");
     o = s.option(form.Value,     'ser_address', _("DNS Address"));
     o.placeholder = 'https://dns.alidns.com/dns-query / https://doh.pub/dns-query';
     o = s.option(form.ListValue, 'protocol',    _("Protocol"));
@@ -1707,8 +1722,9 @@ return view.extend({
     var self = this;
     var safeText = function (v) { return (v == null || v === 'null') ? '' : String(v); };
     var formatJsonForEditor = function (content) {
+      if (!content) return '';
       try {
-        return JSON.stringify(JSON.parse(content || '{}'), null, 2) + '\n';
+        return JSON.stringify(JSON.parse(content), null, 2) + '\n';
       } catch (e) {
         return content || '';
       }
@@ -1741,7 +1757,7 @@ return view.extend({
             var msg = r.changes && r.changes.length ? _("Fixed deprecated fields: ") + r.changes.join(', ') : _("Configuration is up to date; no fixes needed");
             ui.addNotification(null, E('p', msg));
             /* 重新加载编辑器内容 */
-            clashoo.getSingboxProfile(name).then(function (gr) { ed.setValue(formatJsonForEditor(gr.content || '')); });
+            loadEditor(name);
           } else {
             ui.addNotification(null, E('p', _("Fix failed: ") + ((r && r.message) || '')));
           }
@@ -1759,14 +1775,26 @@ return view.extend({
       ])
     ]);
 
+    var loadSeq = 0;
     function loadEditor(name) {
+      var seq = ++loadSeq;
       editorTitle.textContent = _("Editing: ") + name;
-      saveBtn.removeAttribute('disabled');
-      migrateBtn.removeAttribute('disabled');
-      ed.textarea.dataset.name = name;
+      saveBtn.disabled = true;
+      migrateBtn.disabled = true;
+      ed.textarea.dataset.name = '';
       ed.setValue(_("Loading…"));
       clashoo.getSingboxProfile(name).then(function (r) {
-        ed.setValue(formatJsonForEditor(r.content || ''));
+        if (seq !== loadSeq) return;
+        if (!r || r.error || typeof r.content !== 'string' || !r.content)
+          throw new Error((r && (r.message || r.error)) || 'read_failed');
+        ed.setValue(formatJsonForEditor(r.content));
+        ed.textarea.dataset.name = name;
+        saveBtn.disabled = false;
+        migrateBtn.disabled = false;
+      }).catch(function (e) {
+        if (seq !== loadSeq) return;
+        ed.setValue('');
+        ui.addNotification(null, E('p', _("Load failed") + ': ' + (e.message || e)), 'error');
       });
     }
 
@@ -1801,7 +1829,7 @@ return view.extend({
                   });
                 }
               }, _("Switch Profile")),
-              p.source === 'native' && p.sub_url ? E('button', {
+              p.source === 'native' ? E('button', {
                 'class': 'btn cbi-button cl-btn-sm cl-btn-sb-action',
                 click: function (ev) {
                   var btn = ev.currentTarget;
@@ -1882,6 +1910,12 @@ return view.extend({
     try { savedUa = uci.get('clashoo', 'config', 'sub_ua') || ''; } catch (e) {}
     // YAML 订阅转换走 mihomo 订阅流程（拉 yaml → yaml2singbox），UA 与 mihomo 共用 sub_ua
     var convertUaPicker = buildUaPicker(savedUa);
+    var converterSelect = E('select', { 'class': 'cl-sub-url', style: 'margin-top:0' }, [
+      E('option', { value: '' }, _("Local conversion only")),
+      E('option', { value: 'kidsqq' }, 'sub.kidsqq.cn'),
+      E('option', { value: 'xeton' }, 'sub.xeton.dev'),
+      E('option', { value: 'v1mk' }, 'api.v1.mk')
+    ]);
 
     var genBtn, applyBtn;
     function setBusy(busy, activeBtn) {
@@ -1909,7 +1943,7 @@ return view.extend({
           .then(function () { return clearClashooDirty(); });
       }).catch(function () {});
       uaPromise.then(function () {
-        return clashoo.createSingboxConfig(url, nameInput.value.trim());
+        return clashoo.createSingboxConfig(url, nameInput.value.trim(), converterSelect.value);
       })
         .then(function (r) {
           /* RPC 超时被 resolveDefault 兜底成 {}，r.success 是 undefined。
@@ -2034,7 +2068,10 @@ return view.extend({
       E('div', { 'class': 'cl-section cl-card cl-sb-card' }, [
         E('h4', {}, _("YAML Subscription Conversion")),
         E('div', { 'class': 'cl-form-wrap cl-fixed-600 cl-sb-form' }, [
-          urlInput, nameInput, convertUaPicker.wrap,
+          urlInput, nameInput, convertUaPicker.wrap, converterSelect,
+          E('p', { 'class': 'cl-sb-note' },
+            _("If local conversion fails, the selected external service receives the complete subscription URL, including its access token. Leave Local conversion only selected to keep the URL on this router.")
+          ),
           E('div', { 'class': 'cl-actions cl-sb-top-actions' }, [
             genBtn,
             applyBtn

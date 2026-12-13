@@ -10,9 +10,46 @@ local GLOBAL = {
 	VPS_EXCLUDE = {}
 }
 
+local function get_system_ntp_domains()
+	local list, seen = {}, {}
+	pcall(function()
+		api.uci:foreach("system", "timeserver", function(s)
+			local srvs = s.server
+			if type(srvs) == "string" then srvs = { srvs } end
+			if type(srvs) == "table" then
+				for _, v in ipairs(srvs) do
+					v = (api.trim(v or "")):lower()
+					if v ~= "" and not api.is_ip(v) and api.datatypes.hostname(v) and not seen[v] then
+						seen[v] = true
+						list[#list + 1] = v
+					end
+				end
+			end
+		end)
+	end)
+	return list
+end
+
+local KNOWN_DOH_IPS = {
+	["cloudflare-dns.com"] = "1.1.1.1",
+	["one.one.one.one"] = "1.1.1.1",
+	["security.cloudflare-dns.com"] = "1.1.1.2",
+	["family.cloudflare-dns.com"] = "1.1.1.3",
+	["dns.google"] = "8.8.8.8",
+	["dns64.dns.google"] = "8.8.8.8",
+	["dns.quad9.net"] = "9.9.9.9",
+	["doh.opendns.com"] = "208.67.222.222",
+	["dns.adguard-dns.com"] = "94.140.14.14",
+	["dns.adguard.com"] = "94.140.14.14",
+	["dns.alidns.com"] = "223.5.5.5",
+	["doh.pub"] = "1.12.12.12",
+	["dot.pub"] = "1.12.12.12",
+	["doh.360.cn"] = "101.226.4.6",
+}
+
 local xray_version = api.get_app_version("xray")
 
-local xray_min_version = "26.7.11"
+local xray_min_version = "26.9.9"
 
 local function get_domain_excluded()
 	local path = string.format("/etc/%s/rules/domains_excluded", api.c_config)
@@ -138,9 +175,7 @@ function gen_outbound(flag, node, tag, proxy_table)
 		if node.protocol == "masque" then
 			node.transport = "masque"
 			node.stream_security = "tls"
-			node.alpn = nil
 			node.utls = nil
-			node.finalmask = nil
 		end
 
 		if node.protocol == "http" and node.stream_security == "tls" then
@@ -159,7 +194,8 @@ function gen_outbound(flag, node, tag, proxy_table)
 			_flag_proxy_tag = proxy_tag,
 			tag = tag,
 			protocol = node.protocol,
-			mux = (node.protocol ~= "masque") and {
+			-- todo: remove mux
+			mux = (node.protocol ~= "masque" and api.compare_versions(xray_version, "<=", "26.11.9")) and {
 				enabled = (node.mux == "1") and true or false,
 				concurrency = (node.mux == "1" and ((node.mux_concurrency) and tonumber(node.mux_concurrency) or -1)) or nil,
 				xudpConcurrency = (node.mux == "1" and ((node.xudp_concurrency) and tonumber(node.xudp_concurrency) or 8)) or nil
@@ -183,11 +219,12 @@ function gen_outbound(flag, node, tag, proxy_table)
 				security = node.stream_security,
 				tlsSettings = (node.stream_security == "tls") and {
 					serverName = node.tls_serverName,
+					allowInsecure = (node.tls_allowInsecure == "1") and true or nil,
 					fingerprint = (node.type == "Xray" and node.utls == "1" and node.fingerprint and node.fingerprint ~= "") and node.fingerprint or nil,
-					pinnedPeerCertSha256 = (node.tls_pinSHA256 and node.tls_pinSHA256 ~= "") and api.sha256_sb_xray(node.tls_pinSHA256) or "",
-					verifyPeerCertByName = node.tls_CertByName or "",
+					pinnedPeerCertSha256 = (node.tls_allowInsecure ~= "1" and node.tls_pinSHA256 and node.tls_pinSHA256 ~= "") and api.sha256_sb_xray(node.tls_pinSHA256) or "",
+					verifyPeerCertByName = (node.tls_allowInsecure ~= "1" and node.tls_CertByName) or "",
 					echConfigList = (node.ech == "1") and node.ech_config or nil,
-					certificates = (node.tls_certificate == "1" and node.tls_certificate_pem ~= "") and {
+					certificates = (node.tls_allowInsecure ~= "1" and node.tls_certificate == "1" and node.tls_certificate_pem ~= "") and {
 						certificate = api.split(node.tls_certificate_pem:gsub("\\n", "\n"), "\n"),
 						usage = "verify"
 					} or nil,
@@ -212,10 +249,26 @@ function gen_outbound(flag, node, tag, proxy_table)
 									end
 									return r
 								end)() or {"/"},
-							headers = (node.tcp_guise_http_host or node.user_agent) and {
-								Host = node.tcp_guise_http_host,
-								["User-Agent"] = node.user_agent and {node.user_agent} or nil
-							} or nil
+							headers = (function()
+								local host = node.tcp_guise_http_host
+								if type(host) == "table" then
+									local hosts = {}
+									for _, value in ipairs(host) do
+										value = api.trim(value)
+										if value ~= "" then hosts[#hosts + 1] = value end
+									end
+									host = #hosts > 0 and hosts or nil
+								elseif host == "" then
+									host = nil
+								end
+								local user_agent = node.user_agent ~= "" and node.user_agent or nil
+								if not host and not user_agent then return nil end
+								-- Xray replaces its whole default header map when any header is set.
+								return {
+									Host = host or {"www.baidu.com", "www.bing.com"},
+									["User-Agent"] = user_agent and {user_agent} or nil
+								}
+							end)()
 						} or nil
 					}
 				} or nil,
@@ -265,6 +318,13 @@ function gen_outbound(flag, node, tag, proxy_table)
 								extra = parsed.extra or parsed
 							end
 						end
+						-- 下载通道不继承上行 sockopt，补齐域名解析策略和防回环标记。
+						if type(extra.downloadSettings) == "table" then
+							local sockopt = extra.downloadSettings.sockopt or {}
+							sockopt.domainStrategy = sockopt.domainStrategy or node.domain_strategy or "UseIP"
+							sockopt.mark = sockopt.mark or 255
+							extra.downloadSettings.sockopt = sockopt
+						end
 						-- 处理 User-Agent
 						if node.user_agent and node.user_agent ~= "" then
 							extra.headers = extra.headers or {}
@@ -277,9 +337,17 @@ function gen_outbound(flag, node, tag, proxy_table)
 				} or nil,
 				masqueSettings = (node.protocol == "masque") and {
 					path = (node.masque_path and node.masque_path ~= "") and node.masque_path or nil,
+					xmux = (tonumber(node.masque_xmux_connections) or 0) > 0 and {
+						maxConnections = tonumber(node.masque_xmux_connections)
+					} or nil,
+					warp = (node.masque_warp == "1") and {
+						privateKey = (node.masque_warp_private_key or ""):gsub("\\n", "\n"),
+						publicKey = (node.masque_warp_public_key or ""):gsub("\\n", "\n"),
+						address = node.masque_warp_address
+					} or nil,
 					headers = (function()
 						local headers = {}
-						if (node.username and node.username ~= "") or (node.password and node.password ~= "") then
+						if node.masque_warp ~= "1" and ((node.username and node.username ~= "") or (node.password and node.password ~= "")) then
 							headers["authorization"] = "Basic " .. api.base64Encode((node.username or "") .. ":" .. (node.password or ""))
 						end
 						if node.user_agent and node.user_agent ~= "" then
@@ -300,9 +368,13 @@ function gen_outbound(flag, node, tag, proxy_table)
 					local finalmask = {}
 					local TP = node.transport
 					if TP == "mkcp" then
+						local s = { type = "mkcp-legacy" }
+						if node.mkcp_seed and node.mkcp_seed ~= "" then
+							s.settings = { value = node.mkcp_seed }
+						end
+						local udp = { s }
 						local map = {none = "none", srtp = "srtp", utp = "utp", ["wechat-video"] = "wechat",
 							dtls = "dtls", wireguard = "wireguard", dns = "dns"}
-						local udp = {}
 						if node.mkcp_guise and node.mkcp_guise ~= "none" then
 							local g = { type = "mkcp-legacy" }
 							g.settings = { header = map[node.mkcp_guise] }
@@ -311,11 +383,6 @@ function gen_outbound(flag, node, tag, proxy_table)
 							end
 							udp[#udp+1] = g
 						end
-						local s = { type = "mkcp-legacy" }
-						if node.mkcp_seed and node.mkcp_seed ~= "" then
-							s.settings = { value = node.mkcp_seed }
-						end
-						udp[#udp+1] = s
 						finalmask.udp = udp
 					elseif TP == "hysteria" then
 						local udp = {}
@@ -353,6 +420,30 @@ function gen_outbound(flag, node, tag, proxy_table)
 								}
 							}
 							udp[#udp+1] = r
+						elseif node.hysteria2_hop and node.hysteria2_hop ~= "" then
+							udp[#udp+1] = {
+								type = "udphop",
+								settings = {
+									mode = "intervallocal,intervalremote",
+									remotePorts = string.gsub(node.hysteria2_hop, ":", "-"),
+									interval = (function(v)
+										if not v then return 30 end
+										if v:find("-", 1, true) then
+											local min, max = v:match("^(%d+)%-(%d+)$")
+											min = tonumber(min)
+											max = tonumber(max)
+											if min and max then
+												min = (min >= 5) and min or 5
+												max = (max >= min) and max or min
+												return min .. "-" .. max
+											end
+											return 30
+										end
+										v = tonumber((v or "30"):match("^%d+"))
+										return (v and v >= 5) and v or 30
+									end)(node.hysteria2_hop_interval)
+								}
+							}
 						end
 						finalmask.udp = udp
 						local up = tonumber(node.hysteria2_up_mbps) or 0
@@ -361,25 +452,6 @@ function gen_outbound(flag, node, tag, proxy_table)
 							congestion = (up <= 0 and down <= 0) and "bbr" or "brutal",
 							brutalUp = up > 0 and (up .. "mbps") or nil,
 							brutalDown = down > 0 and (down .. "mbps") or nil,
-							udpHop = (node.hysteria2_hop) and {
-								ports = string.gsub(node.hysteria2_hop, ":", "-"),
-								interval = (function(v)
-									if not v then return 30 end
-									if v:find("-", 1, true) then
-										local min, max = v:match("^(%d+)%-(%d+)$")
-										min = tonumber(min)
-										max = tonumber(max)
-										if min and max then
-											min = (min >= 5) and min or 5
-											max = (max >= min) and max or min
-											return min .. "-" .. max
-										end
-										return 30
-									end
-									v = tonumber((v or "30"):match("^%d+"))
-									return (v and v >= 5) and v or 30
-								end)(node.hysteria2_hop_interval)
-							} or nil,
 							maxIdleTimeout = (function(t)
 								t = tonumber(tostring(t or "30"):match("^%d+"))
 								return (t and t >= 4 and t <= 120) and t or 30
@@ -389,8 +461,10 @@ function gen_outbound(flag, node, tag, proxy_table)
 								return (t and t >= 2 and t <= 60) and t or nil
 							end)(node.hysteria2_keep_alive_period),
 							disablePathMTUDiscovery = node.hysteria2_disable_mtu_discovery == "1",
-							initStreamReceiveWindow = node.hysteria2_stream_recv_win and tonumber(node.hysteria2_stream_recv_win) or nil,
-							initConnectionReceiveWindow = node.hysteria2_conn_recv_win and tonumber(node.hysteria2_conn_recv_win) or nil,
+							initStreamReceiveWindow = tonumber(node.hysteria2_stream_recv_win) and tonumber(node.hysteria2_stream_recv_win)*1048576 or nil,
+							maxStreamReceiveWindow = tonumber(node.hysteria2_stream_recv_win) and tonumber(node.hysteria2_stream_recv_win)*1048576 or nil,
+							initConnectionReceiveWindow = tonumber(node.hysteria2_conn_recv_win) and tonumber(node.hysteria2_conn_recv_win)*1048576 or nil,
+							maxConnectionReceiveWindow = tonumber(node.hysteria2_conn_recv_win) and tonumber(node.hysteria2_conn_recv_win)*1048576 or nil,
 						}
 					end
 					if fragment and fragment_table and ({raw=1, ws=1, httpupgrade=1, grpc=1, xhttp=1})[TP] then
@@ -427,7 +501,7 @@ function gen_outbound(flag, node, tag, proxy_table)
 				peers = (node.protocol == "wireguard") and {
 					{
 						publicKey = node.wireguard_public_key,
-						endpoint = node.address .. ":" .. node.port,
+						endpoint = (api.is_ipv6(node.address) and ("[" .. node.address .. "]") or node.address) .. ":" .. node.port,
 						preSharedKey = node.wireguard_preSharedKey,
 						keepAlive = node.wireguard_keepAlive and tonumber(node.wireguard_keepAlive) or nil
 					}
@@ -435,7 +509,12 @@ function gen_outbound(flag, node, tag, proxy_table)
 				mtu = (node.protocol == "wireguard" and node.wireguard_mtu) and tonumber(node.wireguard_mtu) or nil,
 				reserved = (node.protocol == "wireguard" and node.wireguard_reserved) and node.wireguard_reserved or nil,
 				version = (node.protocol == "hysteria") and 2 or nil,
-				level = 0
+				level = 0,
+				multiplex = (node.mux == "1" and (node.protocol == "vless" or node.protocol == "vmess") and api.compare_versions(xray_version, ">", "26.11.9")) and {
+					-- Legacy Mux uses negative values to disable the corresponding pool; Multiplex uses 0.
+					concurrency = math.max(0, tonumber(node.mux_concurrency) or 0),
+					xudpConcurrency = math.max(0, tonumber(node.xudp_concurrency) or 8)
+				} or nil
 			}
 		}
 
@@ -470,7 +549,12 @@ function gen_outbound(flag, node, tag, proxy_table)
 			end
 		end
 
-		if api.datatypes.hostname(node.address) and node.domain_resolver and (node.domain_resolver_dns or node.domain_resolver_dns_https) then
+		local node_domains = {}
+		for _, address in ipairs({node.address, node.transport == "xhttp" and node.download_address or nil}) do
+			address = address:lower()
+			if api.datatypes.hostname(address) then table.insert(node_domains, address) end
+		end
+		if #node_domains > 0 and node.domain_resolver and (node.domain_resolver_dns or node.domain_resolver_dns_https) then
 			local dns_proto = node.domain_resolver
 			local config_address
 			local config_port
@@ -509,13 +593,15 @@ function gen_outbound(flag, node, tag, proxy_table)
 					domains = {}
 				}
 			end
-			local exists
-			local domain = "full:" .. node.address
-			for _, d in ipairs(GLOBAL.DNS_SERVER[dns_key].domains) do
-				if d == domain then exists = true; break end
+			for _, address in ipairs(node_domains) do
+				local exists
+				local domain = "full:" .. address
+				for _, d in ipairs(GLOBAL.DNS_SERVER[dns_key].domains) do
+					if d == domain then exists = true; break end
+				end
+				if not exists then table.insert(GLOBAL.DNS_SERVER[dns_key].domains, domain) end
+				GLOBAL.VPS_EXCLUDE[address] = true
 			end
-			if not exists then table.insert(GLOBAL.DNS_SERVER[dns_key].domains, domain) end
-			GLOBAL.VPS_EXCLUDE[node.address] = true
 		end
 	end
 	return result
@@ -576,11 +662,15 @@ function gen_config_server(node)
 		end
 	end
 
-	if node.protocol == "vmess" or node.protocol == "vless" then
+	if node.protocol == "vless" then
+		settings = {
+			users = users,
+			decryption = (node.decryption and node.decryption ~= "") and node.decryption or "none"
+		}
+	elseif node.protocol == "vmess" then
 		if users then
 			settings = {
-				users = users,
-				decryption = (node.protocol == "vless") and ((node.decryption and node.decryption ~= "") and node.decryption or "none") or nil
+				users = users
 			}
 		end
 	elseif node.protocol == "socks" then
@@ -700,7 +790,7 @@ function gen_config_server(node)
 				outbound_node_t = {
 					type = node.type,
 					protocol = node.outbound_node:gsub("_", ""),
-					transport = "tcp",
+					transport = "raw",
 					address = node.outbound_node_address,
 					port = node.outbound_node_port,
 					username = (node.outbound_node_username and node.outbound_node_username ~= "") and node.outbound_node_username or nil,
@@ -798,9 +888,13 @@ function gen_config_server(node)
 					finalmask = (function()
 						local finalmask = {}
 						if node.transport == "mkcp" then
+							local s = { type = "mkcp-legacy" }
+							if node.mkcp_seed and node.mkcp_seed ~= "" then
+								s.settings = { value = node.mkcp_seed }
+							end
+							local udp = { s }
 							local map = {none = "none", srtp = "srtp", utp = "utp", ["wechat-video"] = "wechat",
 								dtls = "dtls", wireguard = "wireguard", dns = "dns"}
-							local udp = {}
 							if node.mkcp_guise and node.mkcp_guise ~= "none" then
 								local g = { type = "mkcp-legacy" }
 								g.settings = { header = map[node.mkcp_guise] }
@@ -809,11 +903,6 @@ function gen_config_server(node)
 								end
 								udp[#udp+1] = g
 							end
-							local s = { type = "mkcp-legacy" }
-							if node.mkcp_seed and node.mkcp_seed ~= "" then
-								s.settings = { value = node.mkcp_seed }
-							end
-							udp[#udp+1] = s
 							finalmask.udp = udp
 						elseif node.transport == "hysteria" then
 							local udp = {}
@@ -941,10 +1030,13 @@ function gen_config(var)
 	local local_http_username = var["local_http_username"]
 	local local_http_password = var["local_http_password"]
 	local dns_listen_port = var["dns_listen_port"]
+	local direct_dns_listen_port = var["direct_dns_listen_port"]
 	local dns_cache = var["dns_cache"]
 	local direct_dns_port = var["direct_dns_port"]
 	local direct_dns_udp_server = var["direct_dns_udp_server"]
 	local direct_dns_tcp_server = var["direct_dns_tcp_server"]
+	local direct_dns_doh = var["direct_dns_doh"]
+	local bootstrap_dns_server = var["bootstrap_dns_server"]
 	local direct_dns_query_strategy = var["direct_dns_query_strategy"]
 	local remote_dns_udp_server = var["remote_dns_udp_server"]
 	local remote_dns_udp_port = var["remote_dns_udp_port"]
@@ -960,6 +1052,8 @@ function gen_config(var)
 	local use_proxy_list = var["use_proxy_list"]
 	local use_gfw_list = var["use_gfw_list"]
 	local chn_list = var["chn_list"]
+	local tcp_proxy_drop_ports = var["tcp_proxy_drop_ports"]
+	local udp_proxy_drop_ports = var["udp_proxy_drop_ports"]
 	local run_in_global = var["run_in_global"]
 	NO_RUN = var["no_run"]
 
@@ -978,42 +1072,42 @@ function gen_config(var)
 
 	if xray_settings.fragment == "1" then
 		local lengths, delays = {}, {}
-		api.trim(xray_settings.fragment_lengths):gsub("[^,]+", function(w)
+		api.trim(xray_settings.fragment_lengths or ""):gsub("[^,]+", function(w)
 			w = w:gsub("%s+", "")
 			if w ~= "" then lengths[#lengths+1] = w end
 		end)
-		api.trim(xray_settings.fragment_delays):gsub("[^,]+", function(w)
+		api.trim(xray_settings.fragment_delays or ""):gsub("[^,]+", function(w)
 			w = w:gsub("%s+", "")
 			if w ~= "" then delays[#delays+1] = w end
 		end)
 		fragment_table = {
 			type = "fragment",
 			settings = {
-				packets = xray_settings.fragment_packets or "tlshello",
+				packets = (xray_settings.fragment_packets and xray_settings.fragment_packets ~= "") and xray_settings.fragment_packets or "tlshello",
 				lengths = #lengths > 0 and lengths or {"3-5","6-8","10-20"},
 				delays = #delays > 0 and delays or {"10-20"},
-				maxSplit = xray_settings.fragment_maxSplit or "3-6"
+				maxSplit = (xray_settings.fragment_maxSplit and xray_settings.fragment_maxSplit ~= "") and xray_settings.fragment_maxSplit or "3-6"
 			}
 		}
 	end
 
 	if xray_settings.noise == "1" then
-		local noises = {}
-		api.uci_foreach_c("xray_noise_packets", function(n)
-			if n.enabled == "1" then
-				local noise = {
-					rand = (n.type == "rand" and n.packet) and (n.packet:find("-", 1, true) and n.packet or tonumber(n.packet)) or nil,
-					type = (n.type ~= "rand") and n.type or nil,
-					packet = (n.type ~= "rand") and n.packet or nil,
-					delay = n.delay and (n.delay:find("-", 1, true) and n.delay or tonumber(n.delay)) or nil
-				}
-				table.insert(noises, noise)
-			end
-		end)
-		noise_table = #noises > 0 and {
+		local pkt = api.trim(xray_settings.noise_packet or "")
+		if pkt == "" then pkt = "10-30" end
+		local dly = api.trim(xray_settings.noise_delay or "")
+		if dly == "" then dly = "10-20" end
+		noise_table = {
 			type = "noise",
-			settings = { reset = 0, noise = noises }
-		} or nil
+			settings = {
+				reset = 0,
+				noise = {
+					{
+						rand = pkt:find("-", 1, true) and pkt or (tonumber(pkt) or "10-30"),
+						delay = dly:find("-", 1, true) and dly or (tonumber(dly) or "10-20")
+					}
+				}
+			}
+		}
 	end
 
 	if node_id then
@@ -1024,6 +1118,11 @@ function gen_config(var)
 			if server_host and server_port then
 				node.address = server_host
 				node.port = server_port
+			end
+			if run_in_global and node.protocol == "_shunt" and api.get_cache_var("FAILOVER_SHUNT_NODE") == node_id then
+				node.default_node = "socks_failover"
+				node.default_fallback_nodes = nil
+				node.default_proxy_tag = nil
 			end
 		end
 		if local_socks_port then
@@ -1090,7 +1189,7 @@ function gen_config(var)
 					protocol = "socks",
 					address = "127.0.0.1",
 					port = section.port,
-					transport = "tcp",
+					transport = "raw",
 					stream_security = "none"
 				}
 			end
@@ -1144,22 +1243,24 @@ function gen_config(var)
 			end
 
 			local valid_nodes = {}
+			local valid_node_tags = {}
 			for i = 1, #(blc_nodes or {}) do
 				local blc_node_id = blc_nodes[i]
 				local blc_node_tag = "blc-" .. blc_node_id
-				local is_new_blc_node = true
+				local outboundTag
 				for _, outbound in ipairs(outbounds) do
 					if string.sub(outbound.tag, 1, #blc_node_tag) == blc_node_tag then
-						is_new_blc_node = false
-						valid_nodes[#valid_nodes + 1] = outbound.tag
+						outboundTag = outbound.tag
 						break
 					end
 				end
-				if is_new_blc_node then
-					local outboundTag = gen_outbound_get_tag(flag, blc_node_id, blc_node_tag, { fragment = xray_settings.fragment == "1" or nil, noise = xray_settings.noise == "1" or nil })
-					if outboundTag then
-						valid_nodes[#valid_nodes + 1] = outboundTag
-					end
+				if not outboundTag then
+					outboundTag = gen_outbound_get_tag(flag, blc_node_id, blc_node_tag, { fragment = xray_settings.fragment == "1" or nil, noise = xray_settings.noise == "1" or nil })
+				end
+				-- 每个成员标签只保留一次，复用已有出站时也需要去重。
+				if outboundTag and not valid_node_tags[outboundTag] then
+					valid_node_tags[outboundTag] = true
+					valid_nodes[#valid_nodes + 1] = outboundTag
 				end
 				-- Check if balancing node duplicates fallback node
 				if _node.fallback_node == blc_node_id then
@@ -1197,15 +1298,15 @@ function gen_config(var)
 					end
 				end
 			end
+			local max_rtt_sec = math.max(1, tonumber(_node.maxRTT) or 3)
 			if _node.balancingStrategy == "leastLoad" then
 				strategy = {
 					type = _node.balancingStrategy,
 					settings = {
-						expected = _node.expected and tonumber(_node.expected) and tonumber(_node.expected) or 2,
-						maxRTT = "1s",
+						expected = math.max(2, tonumber(_node.expected) or 2),
+						maxRTT = max_rtt_sec .. "s",
 						tolerance = (function(t)
-							t = tonumber(t) or 0
-							if t < 1 then return nil end
+							t = math.max(1, tonumber(t) or 10)
 							if t > 100 then t = 100 end
 							return t / 100
 						end)(_node.tolerance)
@@ -1234,7 +1335,7 @@ function gen_config(var)
 							destination = _node.useCustomProbeUrl and _node.probeUrl or nil,
 							interval = t,
 							sampling = 3,
-							timeout = "5s"
+							timeout = math.max(5, max_rtt_sec + 2) .. "s"
 						}
 					}
 				else
@@ -1408,7 +1509,72 @@ function gen_config(var)
 			end
 		end
 
-		if node and node.protocol == "_shunt" then
+		if node and node.protocol == "_shunt" and node.shunt_mode == "simple" then
+			inner_fakedns = node.fakedns or "0"
+			local simple_util = require "luci.passwall.util_simple_shunt"
+			local spl_res = simple_util.build_xray_simple({
+				flag = flag,
+				node = node,
+				outbounds = outbounds,
+				balancers = balancers,
+				rules = rules,
+				dns_domain_rules = dns_domain_rules,
+				get_node_by_id = get_node_by_id,
+				gen_outbound_get_tag = gen_outbound_get_tag,
+				gen_loopback = gen_loopback,
+				xray_settings = xray_settings,
+				redir_port = redir_port,
+				tcp_proxy_drop_ports = tcp_proxy_drop_ports,
+				udp_proxy_drop_ports = udp_proxy_drop_ports,
+				no_run = NO_RUN,
+				run_in_global = run_in_global,
+			})
+			COMMON.default_outbound_tag = spl_res.default_outbound_tag
+			if spl_res.default_fakedns then
+				remote_dns_fake = true
+			end
+			if spl_res.need_observatory then
+				local selectors = spl_res.obs_selectors or { "spln-" }
+				if burstObservatory then
+					for _, sel in ipairs(selectors) do
+						if not api.is_exist(burstObservatory.subjectSelector, sel) then
+							table.insert(burstObservatory.subjectSelector, sel)
+						end
+					end
+				elseif observatory then
+					for _, sel in ipairs(selectors) do
+						if not api.is_exist(observatory.subjectSelector, sel) then
+							table.insert(observatory.subjectSelector, sel)
+						end
+					end
+				else
+					observatory = {
+						subjectSelector = selectors,
+						probeUrl = spl_res.health_url,
+						probeInterval = spl_res.health_interval,
+						enableConcurrency = true,
+					}
+				end
+			end
+			if spl_res.default_outbound_tag then
+				local def_rule = {
+					ruleTag = "default",
+					outboundTag = spl_res.default_outbound_tag,
+				}
+				if (node.domainStrategy or "IPIfNonMatch") == "IPIfNonMatch" then
+					def_rule.port = "1-65535"
+				else
+					def_rule.network = "tcp,udp"
+				end
+				table.insert(rules, def_rule)
+			end
+			routing = {
+				domainStrategy = node.domainStrategy or "IPIfNonMatch",
+				domainMatcher = node.domainMatcher or "hybrid",
+				balancers = #balancers > 0 and balancers or nil,
+				rules = rules,
+			}
+		elseif node and node.protocol == "_shunt" then
 			inner_fakedns = node.fakedns or "0"
 
 			local function gen_shunt_node(rule_name, _node_id)
@@ -1473,12 +1639,9 @@ function gen_config(var)
 				local domain_list = read_proxy_list("/etc/passwall/rules/proxy_host")
 				local ip_list = read_proxy_list("/etc/passwall/rules/proxy_ip")
 
-				local bin = api.finded_com("geoview")
-				if bin then
-					local geo_file = (api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray/"):match("^(.*)/") .. "/geosite.dat"
-					if luci.sys.call('"' .. bin .. '" -type geosite -input "' .. geo_file .. '" | grep -q "^GFW$"') == 0 then
-						domain_list = (domain_list == "") and "geosite:gfw" or domain_list .. "\ngeosite:gfw"
-					end
+				local geo_file = (api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray/"):gsub("/+$", "") .. "/geosite.dat"
+				if (fs.stat(geo_file, "size") or 0) > 0 then
+					domain_list = (domain_list == "") and "geosite:gfw" or (domain_list .. "\ngeosite:gfw")
 				end
 
 				if domain_list ~= "" or ip_list ~= "" then
@@ -1523,6 +1686,28 @@ function gen_config(var)
 							end
 						end
 					end
+					local source = nil
+					if e.source then
+						source = {}
+						local had_mac = false
+						local raw_source = type(e.source) == "table" and table.concat(e.source, " ") or tostring(e.source)
+						string.gsub(raw_source, '[^' .. " " .. ']+', function(w)
+							w = api.trim(w)
+							if w == "" then return end
+							if api.datatypes.macaddr(w) then
+								had_mac = true
+							else
+								table.insert(source, w)
+							end
+						end)
+						if #source == 0 then
+							source = nil
+							if had_mac then
+								return
+							end
+						end
+					end
+					local has_source = (source ~= nil)
 					local domains = nil
 					if e.domain_list then
 						local domain_table = {
@@ -1536,15 +1721,15 @@ function gen_config(var)
 							w = api.trim(w)
 							if w == "" or w:find("#") == 1 then return end
 							if w:find("rule-set:", 1, true) == 1 or w:find("rs:") == 1 then return end
-							if w:find("ext:", 1, true) == 1 then return end  -- Rule currently not support ext:
+							if w:find("ext:", 1, true) == 1 then return end
 							table.insert(domains, w)
 							table.insert(domain_table.domain, w)
 						end)
-						if inner_fakedns == "1" and node[e[".name"] .. "_fakedns"] == "1" and #domains > 0 then
+						if not has_source and inner_fakedns == "1" and node[e[".name"] .. "_fakedns"] == "1" and #domains > 0 then
 							domain_table.fakedns = true
 						end
 						if #domains == 0 then domains = nil end
-						if outbound_tag and domains then
+						if outbound_tag and domains and not (has_source and (outbound_tag == "direct" or outbound_tag == "blackhole")) then
 							table.insert(dns_domain_rules, api.clone(domain_table))
 						end
 					end
@@ -1559,13 +1744,6 @@ function gen_config(var)
 							table.insert(ip, w)
 						end)
 						if #ip == 0 then ip = nil end
-					end
-					local source = nil
-					if e.source then
-						source = {}
-						string.gsub(e.source, '[^' .. " " .. ']+', function(w)
-							table.insert(source, w)
-						end)
 					end
 					local rule = {
 						ruleTag = e.remarks,
@@ -1589,7 +1767,7 @@ function gen_config(var)
 						_rule.ip = ip
 						table.insert(rules, _rule)
 					end
-					if not domains and not ip and protocols then
+					if not domains and not ip and (protocols or source) then
 						table.insert(rules, rule)
 					end
 				end
@@ -1606,7 +1784,7 @@ function gen_config(var)
 
 			if default_outboundTag then
 				local rule = {
-					_flag = "default",
+					ruleTag = "default",
 					outboundTag = default_outboundTag
 				}
 				if node.domainStrategy == "IPIfNonMatch" then
@@ -1691,7 +1869,7 @@ function gen_config(var)
 		})
 	end
 
-	if (remote_dns_udp_server and remote_dns_udp_port) or (remote_dns_tcp_server and remote_dns_tcp_port) or remote_dns_doh or #node_dns > 0 then
+	if (remote_dns_udp_server and remote_dns_udp_port) or (remote_dns_tcp_server and remote_dns_tcp_port) or remote_dns_doh or direct_dns_doh or direct_dns_listen_port or #node_dns > 0 then
 		if not routing then
 			routing = {
 				domainStrategy = "IPOnDemand",
@@ -1712,14 +1890,48 @@ function gen_config(var)
 		}
 
 		local _direct_dns = {}
+		local has_direct_bootstrap = false
+		local has_remote_bootstrap_host = nil
 
 		direct_dns_udp_server = (direct_dns_udp_server and direct_dns_udp_server ~= "") and direct_dns_udp_server or nil
 
-		if direct_dns_udp_server or direct_dns_tcp_server then
+		if direct_dns_udp_server or direct_dns_tcp_server or direct_dns_doh then
 			_direct_dns.tag = "dns-global-direct"
 			_direct_dns.queryStrategy = (direct_dns_query_strategy and direct_dns_query_strategy ~= "") and direct_dns_query_strategy or "UseIP"
 
-			if direct_dns_udp_server then
+			if direct_dns_doh then
+				local _d = api.parseDoH(direct_dns_doh)
+				if _d then
+					_direct_dns.address = _d.url
+					_direct_dns.port = _d.port or 443
+					local boot_doms = {}
+					if not api.is_ip(_d.hostname) and api.datatypes.hostname(_d.hostname) then
+						local dip = _d.hostip or KNOWN_DOH_IPS[_d.hostname:lower()]
+						if dip then
+							dns.hosts[_d.hostname] = dip
+						else
+							boot_doms[#boot_doms + 1] = "full:" .. _d.hostname
+						end
+					end
+					for _, nd in ipairs(get_system_ntp_domains()) do
+						boot_doms[#boot_doms + 1] = "full:" .. nd
+					end
+					if #boot_doms > 0 then
+						local boot_raw = (bootstrap_dns_server and bootstrap_dns_server ~= "") and bootstrap_dns_server or "223.5.5.5"
+						local boot_addr, boot_port = boot_raw:match("^([^#]+)#(%d+)$")
+						if not boot_addr then boot_addr, boot_port = boot_raw, "53" end
+						if boot_addr:find("^127%.") or boot_addr == "::1" or boot_addr == "0.0.0.0" then boot_addr, boot_port = "223.5.5.5", "53" end
+						table.insert(dns.servers, 1, {
+							tag = "dns-direct-bootstrap",
+							address = boot_addr,
+							port = tonumber(boot_port) or 53,
+							domains = boot_doms,
+							finalQuery = true,
+						})
+						has_direct_bootstrap = true
+					end
+				end
+			elseif direct_dns_udp_server then
 				local port = tonumber(direct_dns_port) or 53
 				_direct_dns.port = port
 				_direct_dns.address = direct_dns_udp_server
@@ -1732,7 +1944,7 @@ function gen_config(var)
 				_direct_dns.port = port
 			end
 
-			if COMMON.default_outbound_tag == "direct" then
+			if COMMON.default_outbound_tag == "direct" or (direct_dns_listen_port and not dns_listen_port) then
 				table.insert(dns.servers, _direct_dns)
 			end
 		end
@@ -1764,7 +1976,7 @@ function gen_config(var)
 			if api.is_ipv6(remote_dns_tcp_server) then
 				remote_dns_tcp_server = api.get_ipv6_full(remote_dns_tcp_server)
 			end
-			_remote_dns.address = "tcp://" .. remote_dns_tcp_server .. ":" .. tonumber(remote_dns_tcp_port) or 53
+			_remote_dns.address = "tcp://" .. remote_dns_tcp_server .. ":" .. (tonumber(remote_dns_tcp_port) or 53)
 			_remote_dns.port = tonumber(remote_dns_tcp_port) or 53
 
 		elseif remote_dns_doh then
@@ -1773,9 +1985,12 @@ function gen_config(var)
 				_remote_dns.address = _a.url
 				_remote_dns.port = _a.port or 443
 
-				if api.datatypes.hostname(_a.hostname) then
-					if _a.hostip then
-						dns.hosts[_a.hostname] = _a.hostip
+				if not api.is_ip(_a.hostname) and api.datatypes.hostname(_a.hostname) then
+					local rip = _a.hostip or KNOWN_DOH_IPS[_a.hostname:lower()]
+					if rip then
+						dns.hosts[_a.hostname] = rip
+					elseif not api.is_local_ip(_a.hostname) then
+						has_remote_bootstrap_host = _a.hostname
 					else
 						GLOBAL.DNS_HOSTNAME[_a.hostname] = true
 					end
@@ -1824,19 +2039,15 @@ function gen_config(var)
 				tag = dns_outbound_tag,
 				protocol = "socks",
 				streamSettings = {
-					network = "tcp",
+					method = "raw",
 					security = "none",
 					sockopt = {
 						mark = 255
 					}
 				},
 				settings = {
-					servers = {
-						{
-							address = dns_socks_address,
-							port = tonumber(dns_socks_port)
-						}
-					}
+					address = dns_socks_address,
+					port = tonumber(dns_socks_port)
 				}
 			})
 		else
@@ -1847,10 +2058,11 @@ function gen_config(var)
 
 		local dns_rule_position = 1
 		local remote_dns_outbound
-		if dns_listen_port then
+		local effective_dns_port = dns_listen_port or direct_dns_listen_port
+		if effective_dns_port then
 			table.insert(inbounds, {
 				listen = "127.0.0.1",
-				port = tonumber(dns_listen_port),
+				port = tonumber(effective_dns_port),
 				protocol = "tunnel",
 				tag = "dns-in",
 				settings = {
@@ -1858,16 +2070,17 @@ function gen_config(var)
 				}
 			})
 
-			-- remote dns outbound
+			-- remote/direct dns outbound
 			local chn_list = api.uci_get_c("@global[0]", "chn_list") or "direct"
+			local dialer_tag = (not dns_listen_port) and "direct" or ((dns_outbound_tag ~= "blackhole") and dns_outbound_tag or "direct")
 			remote_dns_outbound = {
 				tag = "dns-out",
 				protocol = "dns",
-				streamSettings = dns_outbound_tag and {
-					sockopt = { dialerProxy = (dns_outbound_tag ~= "blackhole") and dns_outbound_tag or "direct" }
+				streamSettings = dialer_tag and {
+					sockopt = { dialerProxy = dialer_tag }
 				} or nil,
 				settings = {
-					rewriteAddress = (chn_list ~= "proxy") and "8.8.8.8" or "223.5.5.5",
+					rewriteAddress = (not dns_listen_port or dialer_tag == "direct" or chn_list == "proxy") and "223.5.5.5" or "8.8.8.8",
 					rewritePort = 53,
 					rewriteNetwork = "tcp",
 					rules = {}
@@ -1883,16 +2096,52 @@ function gen_config(var)
 			dns_rule_position = dns_rule_position + 1
 		end
 
-		if not COMMON.default_outbound_tag or COMMON.default_outbound_tag == "direct" then
-			if direct_dns_udp_server or direct_dns_tcp_server then
+		if has_remote_bootstrap_host then
+			local boot_out_tag = dns_outbound_tag
+			if not boot_out_tag or boot_out_tag == "direct" or boot_out_tag == "blackhole" then
+				if dns_domain_rules then
+					for _, r in ipairs(dns_domain_rules) do
+						if r.outboundTag and r.outboundTag ~= "direct" and r.outboundTag ~= "blackhole" then
+							boot_out_tag = r.outboundTag
+							break
+						end
+					end
+				end
+			end
+			if boot_out_tag and boot_out_tag ~= "direct" and boot_out_tag ~= "blackhole" then
+				table.insert(dns.servers, 1, {
+					tag = "dns-remote-bootstrap",
+					address = "tcp://1.1.1.1:53",
+					port = 53,
+					domains = { "full:" .. has_remote_bootstrap_host },
+					finalQuery = true,
+				})
 				table.insert(routing.rules, dns_rule_position, {
-					inboundTag = {
-						"dns-global-direct"
-					},
-					outboundTag = "direct"
+					inboundTag = { "dns-remote-bootstrap" },
+					outboundTag = boot_out_tag
 				})
 				dns_rule_position = dns_rule_position + 1
+			else
+				GLOBAL.DNS_HOSTNAME[has_remote_bootstrap_host] = true
 			end
+		end
+
+		if has_direct_bootstrap then
+			table.insert(routing.rules, dns_rule_position, {
+				inboundTag = { "dns-direct-bootstrap" },
+				outboundTag = "direct"
+			})
+			dns_rule_position = dns_rule_position + 1
+		end
+
+		if _direct_dns.address then
+			table.insert(routing.rules, dns_rule_position, {
+				inboundTag = {
+					"dns-global-direct"
+				},
+				outboundTag = "direct"
+			})
+			dns_rule_position = dns_rule_position + 1
 		end
 
 		--按分流顺序DNS
@@ -2000,9 +2249,22 @@ function gen_config(var)
 			dns.hosts = nil
 		end
 
+		if not direct_dns_doh and dns_listen_port then
+			for _, nd in ipairs(get_system_ntp_domains()) do
+				GLOBAL.DNS_HOSTNAME[nd] = true
+			end
+		end
+
 		-- remote dns outbound
 		if remote_dns_outbound then
 			if remote_dns_outbound.settings.rules then
+				if dns_listen_port then
+					table.insert(remote_dns_out_rules, 1, {
+						action = "return",
+						rCode = 3,
+						domain = { "domain:use-application-dns.net", "domain:_dns.resolver.arpa" }
+					})
+				end
 				table.insert(remote_dns_out_rules, {
 					action = "hijack",
 					qType = "1,28"
@@ -2033,12 +2295,13 @@ function gen_config(var)
 		if next(GLOBAL.DNS_HOSTNAME) then
 			local hostname = {}
 			for line, _ in pairs(GLOBAL.DNS_HOSTNAME) do
-				table.insert(hostname, line)
+				table.insert(hostname, line:find("^full:") and line or ("full:" .. line))
 			end
 			local new_dns_server = next(_direct_dns) and api.clone(_direct_dns) or { address = "localhost" }
 			new_dns_server.tag = "dns-in-bootstrap"
 			new_dns_server.domains = hostname
-			table.insert(dns.servers, 2, new_dns_server)
+			new_dns_server.finalQuery = true
+			table.insert(dns.servers, 1, new_dns_server)
 			table.insert(routing.rules, idx, {
 				inboundTag = { "dns-in-bootstrap" },
 				outboundTag = "direct"
@@ -2048,10 +2311,7 @@ function gen_config(var)
 
 	if inbounds or outbounds then
 		local config = {
-			env = (function()
-				local asset_location = api.uci_get_c("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray/"
-				return { XRAY_LOCATION_ASSET = asset_location }
-			end)(),
+			env = { XRAY_LOCATION_ASSET = api.CACHE_PATH .. "/geodata" },
 			log = {
 				-- error = string.format("/tmp/etc/passwall/%s.log", node[".name"]),
 				loglevel = get_log_level(loglevel)
@@ -2144,15 +2404,35 @@ function gen_proto_config(var)
 	local local_http_port = var["local_http_port"]
 	local local_http_username = var["local_http_username"]
 	local local_http_password = var["local_http_password"]
+	local local_redir_port = var["local_redir_port"]
+	local tcp_proxy_way = var["tcp_proxy_way"] or "redirect"
 	local server_proto = var["server_proto"]
 	local server_address = var["server_address"]
 	local server_port = var["server_port"]
 	local server_username = var["server_username"]
 	local server_password = var["server_password"]
+	local log_file = var["log_file"]
 
 	local inbounds = {}
 	local outbounds = {}
 	local routing = nil
+
+	if local_redir_port then
+		table.insert(inbounds, {
+			tag = "tcp_redir",
+			port = tonumber(local_redir_port),
+			protocol = "tunnel",
+			settings = { allowedNetwork = "tcp", followRedirect = true },
+			streamSettings = { sockopt = { tproxy = (tcp_proxy_way == "tproxy") and "tproxy" or "redirect" } },
+		})
+		table.insert(inbounds, {
+			tag = "udp_redir",
+			port = tonumber(local_redir_port),
+			protocol = "tunnel",
+			settings = { allowedNetwork = "udp", followRedirect = true },
+			streamSettings = { sockopt = { tproxy = "tproxy" } },
+		})
+	end
 
 	if local_socks_address and local_socks_port then
 		local inbound = {
@@ -2196,29 +2476,23 @@ function gen_proto_config(var)
 		table.insert(inbounds, inbound)
 	end
 
-	if server_proto ~= "nil" and server_address ~= "nil" and server_port ~= "nil" then
+	if server_proto and server_proto ~= "nil" and server_address and server_address ~= "nil" and server_port and server_port ~= "nil" then
 		local outbound = {
+			tag = "out",
 			protocol = server_proto,
 			streamSettings = {
 				method = "raw",
-				security = "none"
+				security = "none",
+				sockopt = { mark = 255 }
 			},
 			settings = {
-				servers = {
-					{
-						address = server_address,
-						port = tonumber(server_port),
-						users = (server_username and server_password) and {
-							{
-								user = server_username,
-								pass = server_password
-							}
-						} or nil
-					}
-				}
+				address = server_address,
+				port = tonumber(server_port),
+				user = (server_username and server_password and server_username ~= "" and server_password ~= "") and server_username or nil,
+				pass = (server_username and server_password and server_username ~= "" and server_password ~= "") and server_password or nil
 			}
 		}
-		if outbound then table.insert(outbounds, outbound) end
+		table.insert(outbounds, outbound)
 	end
 
 	-- 额外传出连接
@@ -2229,13 +2503,15 @@ function gen_proto_config(var)
 			finalRules = {{ action = "allow" }}
 		},
 		streamSettings = {
-			sockopt = {mark = 255}
+			sockopt = { mark = 255 }
 		}
 	})
 
+	local has_log = (log_file and log_file ~= "" and log_file ~= "/dev/null")
 	local config = {
 		log = {
-			loglevel = "warning"
+			loglevel = has_log and "warning" or "none",
+			error = has_log and log_file or nil,
 		},
 		-- 传入连接
 		inbounds = inbounds,

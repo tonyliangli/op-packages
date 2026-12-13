@@ -1,17 +1,58 @@
+--- a/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/overview.js
++++ b/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/overview.js
+@@ -110,9 +110,30 @@ return dm2.dv.extend({
+ 			isLocal = true;
+ 
+ 		if (info_response?.code !== 200) {
+-			return E('div', {}, [ info_response?.body?.message ]);
++			return E('div', { 'class': 'cbi-section' }, [
++				E('h3', {}, _('Docker Daemon Status')),
++				E('div', { 'class': 'alert-message warning', style: 'margin-bottom: 15px;' },
++					info_response?.body?.message || _('Failed to connect to Docker daemon.')
++				),
++				E('p', {}, _('The Docker daemon appears to be stopped. You can attempt to start it below:')),
++				E('div', { style: 'display: flex; gap: 5px; flex-wrap: wrap; margin-top: 10px;' }, [
++					E('button', {
++						'class': 'btn cbi-button-action positive',
++						'click': () => {
++							this.handleAction('dockerd', 'start').then((success) => {
++								if (success) {
++									setTimeout(() => location.reload(), 1500);
++								}
++							});
++						}
++					}, [_('Start')]),
++					E('button', {
++						'class': 'btn cbi-button-action neutral',
++						'click': () => location.reload()
++					}, [_('Refresh')])
++				])
++			]);
+ 		}
+-
+ 		this.parseHeaders(version_response.headers, version_headers);
+ 		this.parseBody(version_response.body, version_body);
+ 		this.parseBody(info_response.body, info_body);
+
 --- a/luci-app-dockerman/root/usr/share/luci/menu.d/luci-app-dockerman.json
 +++ b/luci-app-dockerman/root/usr/share/luci/menu.d/luci-app-dockerman.json
-@@ -1,7 +1,7 @@
+@@ -1,9 +1,11 @@
  {
 -	"admin/services/dockerman": {
 -		"title": "Dockerman JS",
 -		"order": "60",
 +	"admin/dockerman": {
 +		"title": "Docker",
-+		"order": "40",
++		"order": 40,
  		"action": {
- 			"type": "firstchild"
+-			"type": "firstchild"
++			"type": "firstchild",
++			"preferred": "overview",
++			"recurse": true
  		},
-@@ -15,7 +15,7 @@
+ 		"depends": {
+ 			"acl": [ "luci-app-dockerman" ],
+@@ -15,7 +17,7 @@
  		}
  	},
  
@@ -20,7 +61,7 @@
  		"title": "Overview",
  		"order": 1,
  		"action": {
-@@ -27,7 +27,7 @@
+@@ -27,7 +29,7 @@
  		}
  	},
  
@@ -29,7 +70,7 @@
  		"title": "Configuration",
  		"order": 2,
  		"action": {
-@@ -39,17 +39,17 @@
+@@ -39,17 +41,17 @@
  		}
  	},
  
@@ -50,7 +91,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -64,7 +64,7 @@
+@@ -64,7 +66,7 @@
  		}
  	},
  
@@ -59,7 +100,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -79,7 +79,7 @@
+@@ -79,7 +81,7 @@
  		}
  	},
  
@@ -68,7 +109,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -94,7 +94,7 @@
+@@ -94,7 +96,7 @@
  		}
  	},
  
@@ -77,7 +118,7 @@
  		"title_hide": "Container",
  		"action": {
  			"type": "view",
-@@ -105,7 +105,7 @@
+@@ -105,7 +107,7 @@
  		}
  	},
  
@@ -86,7 +127,7 @@
  		"title": "Containers",
  		"order": 3,
  		"action": {
-@@ -117,7 +117,7 @@
+@@ -117,7 +119,7 @@
  		}
  	},
  
@@ -95,7 +136,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -133,17 +133,17 @@
+@@ -133,17 +135,17 @@
  		}
  	},
  
@@ -116,7 +157,7 @@
  		"title_hide": "Container",
  		"action": {
  			"type": "view",
-@@ -154,7 +154,7 @@
+@@ -154,7 +156,7 @@
  		}
  	},
  
@@ -125,7 +166,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -170,7 +170,7 @@
+@@ -170,7 +172,7 @@
  		}
  	},
  
@@ -134,7 +175,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -186,7 +186,7 @@
+@@ -186,7 +188,7 @@
  		}
  	},
  
@@ -143,7 +184,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -201,7 +201,7 @@
+@@ -201,7 +203,7 @@
  		}
  	},
  
@@ -152,7 +193,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -217,7 +217,7 @@
+@@ -217,7 +219,7 @@
  		}
  	},
  
@@ -161,7 +202,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -233,7 +233,7 @@
+@@ -233,7 +235,7 @@
  		}
  	},
  
@@ -170,7 +211,7 @@
  		"title": "Images",
  		"order": 4,
  		"action": {
-@@ -242,7 +242,7 @@
+@@ -242,7 +244,7 @@
  		}
  	},
  
@@ -179,7 +220,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -258,7 +258,7 @@
+@@ -258,7 +260,7 @@
  		}
  	},
  
@@ -188,7 +229,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -274,17 +274,17 @@
+@@ -274,17 +276,17 @@
  		}
  	},
  
@@ -209,7 +250,7 @@
  		"title_hide": "Network",
  		"action": {
  			"type": "view",
-@@ -295,7 +295,7 @@
+@@ -295,7 +297,7 @@
  		}
  	},
  
@@ -218,7 +259,7 @@
  		"title": "Networks",
  		"order": 5,
  		"action": {
-@@ -307,7 +307,7 @@
+@@ -307,7 +309,7 @@
  		}
  	},
  
@@ -227,7 +268,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -323,7 +323,7 @@
+@@ -323,7 +325,7 @@
  		}
  	},
  
@@ -236,7 +277,7 @@
  		"title_hide": "Network",
  		"action": {
  			"type": "view",
-@@ -334,17 +334,17 @@
+@@ -334,17 +336,17 @@
  		}
  	},
  
@@ -257,7 +298,7 @@
  		"title": "Volumes",
  		"order": 6,
  		"action": {
-@@ -356,7 +356,7 @@
+@@ -356,7 +358,7 @@
  		}
  	},
  
@@ -266,7 +307,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -372,7 +372,7 @@
+@@ -372,7 +374,7 @@
  		}
  	},
  
@@ -275,7 +316,7 @@
  		"action": {
  			"type": "function",
  			"module": "luci.controller.docker",
-@@ -388,7 +388,7 @@
+@@ -388,7 +390,7 @@
  		}
  	},
  
@@ -335,138 +376,3 @@
  
  		o = s.taboption('globals', form.ListValue, 'log_level',
  			_('Log Level'),
-
---- a/luci-app-dockerman/htdocs/luci-static/resources/dockerman/api.js
-+++ b/luci-app-dockerman/htdocs/luci-static/resources/dockerman/api.js
-@@ -116,6 +116,22 @@ function processLines(buffer, onChunk) {
- 	return buffer;
- }
- 
-+// Parse the docker multiplexed stream format, https://docs.docker.com/reference/api/engine/version/v1.43/#stream-format
-+function parse_multiplexed_stream(buffer) {
-+	const output = [];
-+
-+	while (buffer.length > 0) {
-+		if (buffer.length < 8) break; // Not enough data for header
-+		let stream_type = buffer.charCodeAt(0);
-+		let payload_length = (buffer.charCodeAt(4) << 24) | (buffer.charCodeAt(5) << 16) | (buffer.charCodeAt(6) << 8) | buffer.charCodeAt(7);
-+		if (buffer.length < 8 + payload_length) break; // Not enough data for payload
-+		let payload = buffer.slice(8, 8 + payload_length);
-+		output.push({ type: stream_type, payload: payload });
-+		buffer = buffer.slice(8 + payload_length);
-+	}
-+
-+	return output;
-+}
- 
- function call_docker(method, path, options = {}) {
- 	return loadPromise.then(() => {
-@@ -228,20 +244,24 @@ function call_docker(method, path, options = {}) {
- 					let parsed = safeText || text;
- 					const contentType = response.headers.get('content-type') || '';
- 
--					// Try normal JSON parse first
--					try {
--						parsed = JSON.parse(text);
--					} catch (err) {
--						// If the payload is newline-delimited JSON (Docker events), split and parse each line
--						if (['application/json',
--							'application/x-ndjson',
--							'application/json-seq'].includes(contentType) || safeText.includes('\n')) {
--							const lines = safeText.split(/\r?\n/).filter(Boolean);
--							try {
--								parsed = lines.map(l => JSON.parse(l));
--							} catch (err2) {
--								// Fall back to raw text if parsing fails
--								parsed = text;
-+					if ("application/vnd.docker.multiplexed-stream" == contentType) {
-+						parsed = parse_multiplexed_stream(safeText);
-+					} else {
-+						// Try normal JSON parse first
-+						try {
-+							parsed = JSON.parse(text);
-+						} catch (err) {
-+							// If the payload is newline-delimited JSON (Docker events), split and parse each line
-+							if (['application/json',
-+								'application/x-ndjson',
-+								'application/json-seq'].includes(contentType) || safeText.includes('\n')) {
-+								const lines = safeText.split(/\r?\n/).filter(Boolean);
-+								try {
-+									parsed = lines.map(l => JSON.parse(l));
-+								} catch (err2) {
-+									// Fall back to raw text if parsing fails
-+									parsed = text;
-+								}
- 							}
- 						}
- 					}
-
---- a/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/container.js
-+++ b/luci-app-dockerman/htdocs/luci-static/resources/view/dockerman/container.js
-@@ -1685,7 +1685,10 @@ return dm2.dv.extend({
- 					return false;
- 				}
- 
--				const logText = response?.body || _('No logs available');
-+				let logText = response?.body || _('No logs available');
-+				if ("application/vnd.docker.multiplexed-stream" == response?.headers['content-type']) {
-+					logText = (response?.body || []).map((frame)=>frame.payload).join('');
-+				}
- 				// Convert ANSI codes to HTML and set innerHTML
- 				logsDiv.innerHTML = dm2.ansiToHtml(logText);
- 				logsDiv.scrollTop = logsDiv.scrollHeight;
-
---- a/luci-app-dockerman/root/usr/share/rpcd/ucode/docker_rpc.uc
-+++ b/luci-app-dockerman/root/usr/share/rpcd/ucode/docker_rpc.uc
-@@ -100,6 +100,23 @@ function coerce_values_to_string(obj) {
- 	return obj;
- };
- 
-+// Parse the docker multiplexed stream format, https://docs.docker.com/reference/api/engine/version/v1.43/#stream-format
-+function parse_multiplexed_stream(buffer) {
-+	let output = [];
-+
-+	while (length(buffer) > 0) {
-+		if (length(buffer) < 8) break; // Not enough data for header
-+		let stream_type = ord(buffer, 0);
-+		let payload_length = ord(buffer, 4) << 24 | ord(buffer, 5) << 16 | ord(buffer, 6) << 8 | ord(buffer, 7);
-+		if (length(buffer) < 8 + payload_length) break; // Not enough data for payload
-+		let payload = substr(buffer, 8, payload_length);
-+		push(output, { type: stream_type, payload: payload });
-+		buffer = substr(buffer, 8 + payload_length);
-+	}
-+
-+	return output;
-+};
-+
- function call_docker(method, path, options) {
- 	options = options || {};
- 	const headers = options.headers || {};
-@@ -277,6 +294,8 @@ function call_docker(method, path, options) {
- 		} else {
- 			response_body = data;
- 		}
-+	} else if (response_headers['content-type'] === 'application/vnd.docker.multiplexed-stream' && response_body) {
-+		response_body = parse_multiplexed_stream(response_body);
- 	}
- 
- 	return {
-
---- a/luci-app-dockerman/root/usr/share/rpcd/ucode/docker_rpc.uc
-+++ b/luci-app-dockerman/root/usr/share/rpcd/ucode/docker_rpc.uc
-@@ -316,6 +316,15 @@ function run_ttyd(request) {
- 		return { error: 'Container ID is required' };
- 	}
- 
-+	// Strictly validate all user-supplied values before they are interpolated
-+	// into a shell command string to prevent command injection.
-+	if (!match(id, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/) ||
-+	    !match(`${port}`, /^[0-9]{1,5}$/) || int(port) < 1 || int(port) > 65535 ||
-+	    (uid && !match(`${uid}`, /^[a-zA-Z0-9_-]+$/)) ||
-+	    !match(cmd, /^[a-zA-Z0-9_\/.\- ]+$/)) {
-+		return { error: 'Invalid parameter supplied' };
-+	}
-+
- 	let ttyd_cmd = `ttyd -q -d 2 --once --writable -p ${port} docker`;
- 	const sock_addr = ds.get_socket_dest();
-

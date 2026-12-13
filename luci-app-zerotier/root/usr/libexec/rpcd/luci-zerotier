@@ -130,6 +130,8 @@ case "$1" in
 			json_add_string "user" "string"
 			json_add_string "controller_port" "string"
 			json_add_string "private_key" "string"
+			json_add_string "mode" "string"
+			json_add_string "api_key" "string"
 		json_close_object
 		json_add_object "remote_host_del"
 			json_add_string "section" "string"
@@ -144,6 +146,9 @@ case "$1" in
 		json_add_object "remote_member_list"
 			json_add_string "section" "string"
 			json_add_string "nwid" "string"
+		json_close_object
+		json_add_object "remote_network_list"
+			json_add_string "section" "string"
 		json_close_object
 		json_add_object "remote_peer_list"
 			json_add_string "section" "string"
@@ -710,14 +715,39 @@ case "$1" in
 					json_add_string "host" "$_h"
 					json_add_string "port" "$(uci -q get "zerotier.$_s.port" || echo 22)"
 					json_add_string "user" "$(uci -q get "zerotier.$_s.user" || echo root)"
-					json_add_string "controller_port" "$(uci -q get "zerotier.$_s.controller_port" || echo 9993)"
-					json_add_string "key_path" "$_kp"
-					if [ -f "$_kp" ]; then
-						json_add_boolean "key_present" 1
+				# No fake default: an unset controller_port reports empty and the
+				# view says it will be auto-discovered (it is, on first use).
+				json_add_string "controller_port" "$(uci -q get "zerotier.$_s.controller_port")"
+				json_add_string "mode" "$(uci -q get "zerotier.$_s.mode" || echo ssh)"
+				json_add_string "key_path" "$_kp"
+				if [ -f "$_kp" ]; then
+					json_add_boolean "key_present" 1
+					# Public half only: a public key is not secret, and the
+					# editor shows it so the operator can (re)authorize the
+					# router on the remote host.
+					_pb=""
+					if [ -f "$_kp.pub" ]; then
+						_pb=$(cat "$_kp.pub" 2>/dev/null)
 					else
-						json_add_boolean "key_present" 0
+						# grep is load-bearing: dropbear's ssh-keygen prints a
+						# "Public key portion is:" header and a Fingerprint line too.
+						_pb=$(ssh-keygen -y -f "$_kp" 2>/dev/null | grep -m1 "^ssh-")
 					fi
-					json_close_object
+					[ -n "$_pb" ] && json_add_string "pubkey" "$_pb"
+				else
+					json_add_boolean "key_present" 0
+				fi
+				if [ -f "/etc/zerotier/remote/$_s.token" ]; then
+					json_add_boolean "token_present" 1
+				else
+					json_add_boolean "token_present" 0
+				fi
+				if [ -f "/etc/zerotier/remote/$_s.direct" ]; then
+					json_add_boolean "direct" 1
+				else
+					json_add_boolean "direct" 0
+				fi
+				json_close_object
 				done
 				json_close_array
 				json_dump
@@ -734,16 +764,30 @@ case "$1" in
 				json_get_var _rport port 2>/dev/null
 				json_get_var _ruser user 2>/dev/null
 				json_get_var _cport controller_port 2>/dev/null
-				json_get_var _pkey private_key 2>/dev/null
-				unset input
+			json_get_var _pkey private_key 2>/dev/null
+			json_get_var _mode mode 2>/dev/null
+			json_get_var _apikey api_key 2>/dev/null
+			unset input
 
 				json_init
 
-				case "$_sect" in
-					''|*[!A-Za-z0-9_]*) _err="invalid section name" ;;
-					*) _err="" ;;
-				esac
-				[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
+			case "$_sect" in
+				''|*[!A-Za-z0-9_]*) _err="invalid section name" ;;
+				*) _err="" ;;
+			esac
+			[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
+
+			# A label is free text, but UCI values cannot hold line breaks:
+			# one would corrupt /etc/config/zerotier on commit. The byte-count
+			# comparison, not grep, is load-bearing: grep can never see \n
+			# because it is grep's own line delimiter. CJK and other UTF-8
+			# labels pass untouched.
+			if [ "$(printf '%s' "$_hname" | wc -c)" -ne "$(printf '%s' "$_hname" | tr -d '\r\n\t' | wc -c)" ]; then
+				json_add_int "code" 1
+				json_add_string "error" "label must not contain line breaks or control characters"
+				json_dump
+				return
+			fi
 
 				case "$_rhost" in
 					''|*[!A-Za-z0-9.:_-]*) _err="host must be a hostname or IP literal" ;;
@@ -751,54 +795,126 @@ case "$1" in
 				esac
 				[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
 
+			_mode=${_mode:-ssh}
+			case "$_mode" in
+				ssh|direct) ;;
+				*) json_add_int "code" 1; json_add_string "error" "access mode must be ssh or direct"; json_dump; return ;;
+			esac
+
+			if [ "$_mode" = "ssh" ]; then
 				case "$_ruser" in
 					''|[a-zA-Z_]*) case "$_ruser" in *[!a-zA-Z0-9_-]*) _err="invalid ssh user" ;; esac ;;
 					*) _err="invalid ssh user" ;;
 				esac
 				[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
-
-				for _p in "$_rport" "$_cport"; do
-					case "$_p" in
-						''|*[!0-9]*) _err="ports must be numeric" ;;
-						*) [ "$_p" -ge 1 ] 2>/dev/null && [ "$_p" -le 65535 ] 2>/dev/null || _err="port out of range" ;;
+				case "$_rport" in
+					''|*[!0-9]*) _err="ports must be numeric" ;;
+					*) [ "$_rport" -ge 1 ] 2>/dev/null && [ "$_rport" -le 65535 ] 2>/dev/null || _err="port out of range" ;;
+				esac
+				[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
+				# SSH port is required; the controller port is OPTIONAL here --
+				# empty means the helper discovers it from the remote daemon
+				# and remembers it. Validate only when supplied.
+				if [ -n "$_cport" ]; then
+					case "$_cport" in
+						*[!0-9]*) _err="controller port must be numeric" ;;
+						*) [ "$_cport" -ge 1 ] 2>/dev/null && [ "$_cport" -le 65535 ] 2>/dev/null || _err="port out of range" ;;
 					esac
 					[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
-				done
+				fi
+			else
+				case "$_cport" in
+					''|*[!0-9]*) _err="controller port must be numeric" ;;
+					*) [ "$_cport" -ge 1 ] 2>/dev/null && [ "$_cport" -le 65535 ] 2>/dev/null || _err="port out of range" ;;
+				esac
+				[ -z "$_err" ] || { json_add_int "code" 1; json_add_string "error" "$_err"; json_dump; return; }
+			fi
 
-				_rport=${_rport:-22}
-				_ruser=${_ruser:-root}
-				_cport=${_cport:-9993}
-				_hname=${_hname:-$_sect}
-				_kp="/etc/zerotier/remote/$_sect.key"
+			if [ "$_mode" = "direct" ]; then
+				case "$_apikey" in
+					'') [ -f "/etc/zerotier/remote/$_sect.token" ] || { json_add_int "code" 1; json_add_string "error" "api_key is required for direct mode"; json_dump; return; } ;;
+					*[!A-Za-z0-9]*) json_add_int "code" 1; json_add_string "error" "api_key must be alphanumeric"; json_dump; return ;;
+				esac
+				if [ -n "$_apikey" ]; then
+					(umask 077; printf '%s\n' "$_apikey" > "/etc/zerotier/remote/$_sect.token") || { json_add_int "code" 1; json_add_string "error" "could not write the token file"; json_dump; return; }
+					chmod 600 "/etc/zerotier/remote/$_sect.token" 2>/dev/null
+				fi
+			fi
+
+		_rport=${_rport:-22}
+		_ruser=${_ruser:-root}
+		_hname=${_hname:-$_sect}
+		_kp="/etc/zerotier/remote/$_sect.key"
 
 				mkdir -p /etc/zerotier/remote || { json_add_int "code" 1; json_add_string "error" "cannot create /etc/zerotier/remote"; json_dump; return; }
 				chmod 700 /etc/zerotier/remote 2>/dev/null
 
-				# An existing key is preserved when the field is left blank, so
-				# editing a host's name does not silently destroy its key.
-				if [ -n "$_pkey" ]; then
-					case "$_pkey" in
-						*"PRIVATE KEY"*) ;;
-						*) json_add_int "code" 1; json_add_string "error" "that does not look like a private key"; json_dump; return ;;
-					esac
-					(umask 077; printf '%s\n' "$_pkey" > "$_kp") || { json_add_int "code" 1; json_add_string "error" "could not write the key file"; json_dump; return; }
-					chmod 600 "$_kp" 2>/dev/null
+			# An existing key is preserved when the field is left blank, so
+			# editing a host's name does not silently destroy its key.
+			if [ -n "$_pkey" ]; then
+				case "$_pkey" in
+					*"PRIVATE KEY"*) ;;
+					*) json_add_int "code" 1; json_add_string "error" "that does not look like a private key"; json_dump; return ;;
+				esac
+				(umask 077; printf '%s\n' "$_pkey" > "$_kp") || { json_add_int "code" 1; json_add_string "error" "could not write the key file"; json_dump; return; }
+				chmod 600 "$_kp" 2>/dev/null
+			fi
+
+			# No key pasted and none stored: generate a dedicated keypair on
+			# the router. The private half is written straight to its 0600
+			# file and never crosses the browser; the public half travels
+			# back in the response so the UI can show the operator the exact
+			# command to authorize it on the remote host (which they can run
+			# there because they already have their own access).
+			_keygen=0
+			if [ "$_mode" = "ssh" ] && [ -z "$_pkey" ] && [ ! -f "$_kp" ]; then
+				if (umask 077 && ssh-keygen -t ed25519 -N '' -C "luci-zerotier-$_sect" -f "$_kp" -q >/dev/null 2>&1); then
+					_keygen=1
+				else
+					rm -f "$_kp" "$_kp.pub" 2>/dev/null
+					json_add_int "code" 1
+					json_add_string "error" "could not generate a key pair (ssh-keygen failed)"
+					json_dump
+					return
 				fi
+			fi
 
 				uci -q delete "zerotier.$_sect" 2>/dev/null
 				uci set "zerotier.$_sect=remote"
 				uci set "zerotier.$_sect.name=$_hname"
 				uci set "zerotier.$_sect.host=$_rhost"
-				uci set "zerotier.$_sect.port=$_rport"
-				uci set "zerotier.$_sect.user=$_ruser"
-				uci set "zerotier.$_sect.controller_port=$_cport"
-				uci set "zerotier.$_sect.key_path=$_kp"
+			uci set "zerotier.$_sect.port=$_rport"
+			uci set "zerotier.$_sect.user=$_ruser"
+			# Direct mode needs the port on file (default 9993); SSH mode with
+			# an empty value deletes any stale setting so the helper's
+			# discover-and-remember path runs again.
+			if [ "$_mode" = "direct" ] || [ -n "$_cport" ]; then
+				uci set "zerotier.$_sect.controller_port=$( [ "$_mode" = "direct" ] && echo "${_cport:-9993}" || echo "$_cport" )"
+			else
+				uci -q delete "zerotier.$_sect.controller_port"
+			fi
+			uci set "zerotier.$_sect.key_path=$_kp"
+			uci set "zerotier.$_sect.mode=$_mode"
+			# A config change invalidates any cached transport decision: the old
+			# direct marker or probe-failure note belongs to the old settings.
+			rm -f "/etc/zerotier/remote/$_sect.direct" "/etc/zerotier/remote/$_sect.nodirect" 2>/dev/null
 				uci commit zerotier || { json_add_int "code" 1; json_add_string "error" "uci commit failed"; json_dump; return; }
 
-				json_add_int "code" 0
-				json_add_string "key_path" "$_kp"
-				json_dump
-				;;
+			json_add_int "code" 0
+			json_add_string "key_path" "$_kp"
+			# The public half rides along whenever it is known, so the editor
+			# can display it for an existing key and the save flow can show
+			# the authorize-on-remote command for a freshly generated one.
+			_pub=""
+			if [ -f "$_kp.pub" ]; then
+				_pub=$(cat "$_kp.pub" 2>/dev/null)
+			elif [ -f "$_kp" ]; then
+				_pub=$(ssh-keygen -y -f "$_kp" 2>/dev/null | grep -m1 "^ssh-")
+			fi
+			[ -n "$_pub" ] && json_add_string "pubkey" "$_pub"
+			[ "$_keygen" = "1" ] && json_add_boolean "key_generated" 1
+			json_dump
+			;;
 			remote_host_del)
 				read -r input
 				json_load "$input" 2>/dev/null
@@ -812,15 +928,20 @@ case "$1" in
 				_kp=$(uci -q get "zerotier.$_sect.key_path")
 				[ -n "$_kp" ] || _kp="/etc/zerotier/remote/$_sect.key"
 				# Only unlink inside our own managed directory.
-				case "$_kp" in
-					/etc/zerotier/remote/*.key) [ -f "$_kp" ] && rm -f "$_kp" ;;
-				esac
+			case "$_kp" in
+				/etc/zerotier/remote/*.key)
+					[ -f "$_kp" ] && rm -f "$_kp"
+					# *.key does not match <key>.pub; drop it too or it leaks.
+					rm -f "$_kp.pub" 2>/dev/null
+					;;
+			esac
+			rm -f "/etc/zerotier/remote/$_sect.token" "/etc/zerotier/remote/$_sect.direct" "/etc/zerotier/remote/$_sect.nodirect" 2>/dev/null
 				uci -q delete "zerotier.$_sect"
 				uci commit zerotier
 				json_add_int "code" 0
 				json_dump
 				;;
-			remote_diagnose|remote_ctl_get|remote_member_list|remote_peer_list|remote_network_set|remote_network_del|remote_member_set|remote_moon_plan|remote_moon_apply)
+			remote_diagnose|remote_ctl_get|remote_member_list|remote_network_list|remote_peer_list|remote_network_set|remote_network_del|remote_member_set|remote_moon_plan|remote_moon_apply)
 				# Thin delegation to zerotier-remote.sh, which owns all SSH,
 				# tunnel and validation logic. Its stdout is already the JSON we
 				# return verbatim, so nothing is re-encoded here.
@@ -835,29 +956,37 @@ case "$1" in
 				unset input
 
 				case "$2" in
-					remote_diagnose)    _args="diagnose $_sect" ;;
-					remote_ctl_get)     _args="ctl-get $_sect $_path" ;;
-					remote_member_list) _args="member-list $_sect $_nwid" ;;
-					remote_peer_list)   _args="peer-list $_sect" ;;
-					remote_network_set) _args="ctl-network-set $_sect $_nwid $_body" ;;
-					remote_network_del) _args="ctl-network-del $_sect $_nwid" ;;
-					remote_member_set)  _args="ctl-member-set $_sect $_nwid $_mid $_body" ;;
-					remote_moon_plan)   _args="moon-plan $_sect" ;;
-					remote_moon_apply)  _args="moon-apply $_sect $_cf" ;;
+					remote_diagnose)    set -- diagnose "$_sect" ;;
+					remote_ctl_get)     set -- ctl-get "$_sect" "$_path" ;;
+					remote_member_list) set -- member-list "$_sect" "$_nwid" ;;
+					remote_network_list) set -- network-list "$_sect" ;;
+					remote_peer_list)   set -- peer-list "$_sect" ;;
+					remote_network_set) set -- ctl-network-set "$_sect" "$_nwid" "$_body" ;;
+					remote_network_del) set -- ctl-network-del "$_sect" "$_nwid" ;;
+					remote_member_set)  set -- ctl-member-set "$_sect" "$_nwid" "$_mid" "$_body" ;;
+					remote_moon_plan)   set -- moon-plan "$_sect" ;;
+					remote_moon_apply)  set -- moon-apply "$_sect" "$_cf" ;;
 				esac
 
-				if [ ! -x /usr/bin/zerotier-remote.sh ]; then
-					json_init
-					json_add_int "code" 1
+if [ ! -x /usr/bin/zerotier-remote.sh ]; then
+				json_init
+				json_add_int "code" 1
+				if [ -f /usr/bin/zerotier-remote.sh ]; then
+					json_add_string "error" "zerotier-remote.sh is not executable (installed 0644; it must be 0755)"
+				else
 					json_add_string "error" "zerotier-remote.sh is missing"
-					json_dump
-					return
 				fi
+				json_dump
+				return
+			fi
 
-				# Intentional word splitting: _args is a command line built
-				# from validated fields, and the helper re-validates each one.
-				# shellcheck disable=SC2086
-				_out=$(/usr/bin/zerotier-remote.sh $_args 2>/dev/null)
+				# "$@" not $_args: the body is free-form JSON from the browser,
+				# and a member or network name may contain spaces. Building a
+				# command string and letting the shell split it handed the
+				# helper only the first fragment, so its '{'*'}' check rejected
+				# the call and setting a name with a space in it always failed
+				# with "member body must be a JSON object".
+				_out=$(/usr/bin/zerotier-remote.sh "$@" 2>/dev/null)
 				_rc=$?
 				if [ -z "$_out" ]; then
 					json_init

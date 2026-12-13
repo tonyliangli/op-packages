@@ -1,18 +1,14 @@
---- a/luci-app-quickstart/luasrc/view/quickstart/main.htm
-+++ b/luci-app-quickstart/luasrc/view/quickstart/main.htm
-@@ -47,6 +47,12 @@
-           location.href = vue_prefix;
-         }
-       }
-+    setTimeout(() => {
-+  	  const targetDiv = document.querySelector('div[style*="background-color: rgb(251, 245, 250)"]');
-+  	  if (targetDiv) {
-+  	  targetDiv.style.display = 'none';
-+  	  }
-+    }, 500);
-     })();
- </script>
- <div id="app">
+--- a/luci-app-quickstart/po/zh-cn/quickstart.po
++++ b/luci-app-quickstart/po/zh-cn/quickstart.po
+@@ -2,7 +2,7 @@ msgid "NetworkGuide"
+ msgstr "网络向导"
+ 
+ msgid "QuickStart"
+-msgstr "首页"
++msgstr "起始页"
+ 
+ msgid "RAID"
+ msgstr "磁盘阵列"
 
 --- a/luci-app-quickstart/Makefile
 +++ b/luci-app-quickstart/Makefile
@@ -21,36 +17,7 @@
  
  LUCI_TITLE:=LuCI support for quickstart 
 -LUCI_DEPENDS:=+quickstart +luci-app-store
-+LUCI_DEPENDS:=+quickstart +luci-app-ttyd +luci-i18n-ttyd-zh-cn
++LUCI_DEPENDS:=+quickstart +luci-app-ttyd
  LUCI_PKGARCH:=all
  
  # PKG_RELEASE MUST be empty for luci.mk
-
---- a/luci-app-quickstart/luasrc/controller/quickstart.lua
-+++ b/luci-app-quickstart/luasrc/controller/quickstart.lua
-@@ -5,7 +5,7 @@ module("luci.controller.quickstart", package.seeall)
- function index()
-     if luci.sys.call("pgrep quickstart >/dev/null") == 0 then
-         local uci = require "luci.model.uci".cursor()
--        entry({"admin", "quickstart"}, template("quickstart/home"), _("QuickStart"), 1).leaf = true
-+        entry({"admin", "quickstart"}, template("quickstart/home")).leaf = true
-         entry({"admin", "network_guide"}, call("networkguide_index"), _("NetworkGuide"), 2)
-         entry({"admin", "network_guide", "pages"}, call("quickstart_index", {index={"admin", "network_guide", "pages"}})).leaf = true
-         if uci:get("quickstart", "main", "wifi_menu") == "1" then
-diff --git a/luci-app-quickstart/root/usr/share/luci/menu.d/luci-app-quickstart.json b/luci-app-quickstart/root/usr/share/luci/menu.d/luci-app-quickstart.json
-deleted file mode 100644
-index d1667bb..0000000
---- a/luci-app-quickstart/root/usr/share/luci/menu.d/luci-app-quickstart.json
-+++ /dev/null
-@@ -1,10 +0,0 @@
--{
--	"admin/quickstart/*": {
--		"title": "QuickStart",
--		"order": 1,
--		"action": {
--			"type": "template",
--			"path": "quickstart/home"
--		}
--	}
--}
-\ No newline at end of file

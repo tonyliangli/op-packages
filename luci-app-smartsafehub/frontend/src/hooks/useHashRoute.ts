@@ -6,6 +6,8 @@ const HASH_ROUTES: Readonly<Record<string, AppRoute>> = {
   '#home': 'home',
   '#activity': 'activity',
   '#network': 'network',
+  '#network/internet': 'network',
+  '#network/lan': 'network',
   '#wan': 'network',
   '#lan': 'network',
   '#wifi': 'wifi',
@@ -13,12 +15,22 @@ const HASH_ROUTES: Readonly<Record<string, AppRoute>> = {
   '#devices': 'devices',
   '#safeshield': 'safeshield',
   '#rules': 'rules',
+  '#netwatch': 'netwatch',
+  '#smarthome': 'smarthome',
+  '#account': 'account',
+  '#apps': 'apps',
+  '#apps/jarbis': 'apps',
   '#system': 'system',
   '#settings': 'settings',
+  '#settings/diagnostics': 'settings',
+  '#settings/time': 'settings',
+  '#settings/management': 'settings',
 };
 
 function routeFromHash(): AppRoute {
-  return HASH_ROUTES[window.location.hash] ?? 'home';
+  // Query parameters after #apps are UI hints, not a distinct route.
+  const hash = window.location.hash;
+  return HASH_ROUTES[hash.startsWith('#apps?') ? '#apps' : hash] ?? 'home';
 }
 
 export function useHashRoute(): AppRoute {

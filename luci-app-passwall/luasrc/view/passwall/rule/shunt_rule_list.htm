@@ -57,14 +57,14 @@ table td, .table .td {
 
 /* enable flex for small screens*/
 @media screen and (max-width: 1152px) {
-	.cbi-section-table-row {
+	#pw_std_shunt_rule_sec .cbi-section-table-row {
 		display: flex;
 		flex-direction: row;
 		flex-wrap: wrap;
 		justify-content: space-between;
 	}
 
-	.cbi-section-table-titles {
+	#pw_std_shunt_rule_sec .cbi-section-table-titles {
 		display: none !important;
 	}
 
@@ -322,16 +322,39 @@ table td, .table .td {
 	</tr>
 </script>
 
-<<%=section_tag%> class="cbi-section">
+<% if self.mount_to_tab then -%>
+<style>
+#pw_std_shunt_rule_sec:not(.pw-shunt-tab-mounted) { display: none !important; }
+</style>
+<%- end %>
+<<%=section_tag%> class="cbi-section" id="pw_std_shunt_rule_sec">
 	<<%=title_tag%>>Sing-Box/Xray <%:Shunt Rule%></<%=title_tag%>>
 	<div class="cbi-section-descr"><a style="color: red"><%:Please note attention to the priority, the higher the order, the higher the priority.%></a></div>
 	<div id="shunt_rule_list"></div>
 </<%=section_tag%>>
+<% if self.mount_to_tab then -%>
+<script type="text/javascript">
+	(function() {
+		function mountStdShuntRules() {
+			var sec = document.getElementById("pw_std_shunt_rule_sec");
+			if (!sec) return;
+			var box = document.querySelector('[id^="container.<%=appname%>."][id$=".<%=self.mount_to_tab%>"]')
+				|| document.querySelector('.cbi-tabcontainer[data-tab="<%=self.mount_to_tab%>"]');
+			if (box && sec.parentElement !== box) {
+				box.appendChild(sec);
+			}
+			sec.classList.add("pw-shunt-tab-mounted");
+		}
+		mountStdShuntRules();
+		document.addEventListener("DOMContentLoaded", mountStdShuntRules);
+	})();
+</script>
+<%- end %>
 
 <script type="text/javascript">
 	function loadNodeList() {
 		XHR.get('<%=api.url("get_shunt_rules")%>', null, function(x, result) {
-			var shunt_rule_list = result
+			var shunt_rule_list = Array.isArray(result) ? result : []
 
 			var group_shunt_rules = {}
 			if (shunt_rule_list.length > 0) {
@@ -370,8 +393,8 @@ table td, .table .td {
 						newDom.classList.add("cbi-rowstyle-" + (i % 2 + 1));
 						var innerHTML = newDom.innerHTML;
 						innerHTML = innerHTML.split("{{id}}").join(o[".name"]);
-						innerHTML = innerHTML.split("{{group}}").join(o["group"] || "");
-						innerHTML = innerHTML.split("{{remarks}}").join(o["remarks"] || "");
+						innerHTML = innerHTML.split("{{group}}").join(escape_html(o["group"] || ""));
+						innerHTML = innerHTML.split("{{remarks}}").join(escape_html(o["remarks"] || ""));
 
 						shunt_rule_tr_html += innerHTML
 					}

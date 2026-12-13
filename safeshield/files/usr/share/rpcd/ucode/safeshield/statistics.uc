@@ -84,20 +84,21 @@ function sanitize_source(item) {
     };
 }
 
-function build_statistics() {
+function build_statistics(include_detail) {
     reload_uci();
     let enabled = to_bool(cfg('statistics_enabled', '1'), true);
     let retention_hours = to_int(cfg('statistics_retention_hours', '168'), 168);
     let snapshot_interval_s = to_int(cfg('statistics_snapshot_interval_s', '60'), 60);
     let data = read_json_file(STATISTICS_FILE, {});
     let totals = (type(data.totals) == 'object') ? data.totals : {};
-    let collector_running = service_instance_running(PKG_NAME, 'statistics');
+    let collector_service = runtime.service_status(PKG_NAME, true);
+    let collector_running = !!(collector_service.instances && collector_service.instances.statistics && collector_service.instances.statistics.running);
     let effective_enabled = enabled && collector_running;
     let source = sanitize_source(data.source);
     if (!effective_enabled) {
         source.available = false;
     }
-    return {
+    let result = {
         schema: {
             name: STATISTICS_SCHEMA_NAME,
             version: STATISTICS_SCHEMA_VERSION
@@ -106,6 +107,8 @@ function build_statistics() {
         effective_enabled: effective_enabled,
         available: !!data.schema,
         collector_running: collector_running,
+        collector_state: collector_service.lookup_ok ? (collector_running ? 'running' : 'stopped') : 'unknown',
+        collector_lookup_ok: collector_service.lookup_ok,
         volatile: to_bool(data.volatile, true),
         storage: sprintf('%s', data.storage || 'tmpfs'),
         persistent: to_bool(data.persistent, false),
@@ -130,13 +133,26 @@ function build_statistics() {
         totals: {
             queries: to_int(totals.queries, 0),
             blocked: to_int(totals.blocked, 0)
-        },
-        hourly: sanitize_hourly(data.hourly),
-        device_limit: to_int(data.device_limit, 128),
-        devices_truncated: to_bool(data.devices_truncated, false),
-        devices: sanitize_devices(data.devices)
+        }
     };
+    // Preserve the legacy detailed RPC field insertion order as well as
+    // names/values: totals -> hourly -> device_limit -> devices_truncated ->
+    // devices. Summary callers omit only the two large detail arrays.
+    if (include_detail !== false) {
+        result.hourly = sanitize_hourly(data.hourly);
+    }
+    result.device_limit = to_int(data.device_limit, 128);
+    result.devices_truncated = to_bool(data.devices_truncated, false);
+    if (include_detail !== false) {
+        result.devices = sanitize_devices(data.devices);
+    }
+    return result;
+}
+
+function build_statistics_summary() {
+    return build_statistics(false);
 }
 return {
-    build: build_statistics
+    build: build_statistics,
+    summary: build_statistics_summary
 };

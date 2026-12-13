@@ -30,10 +30,21 @@ const callIwinfoDevices = rpc.declare({
 	method: 'devices',
 	expect: { devices: [] }
 });
+const callIwinfoScanCompat = rpc.declare({
+	object: 'iwinfo',
+	method: 'scan',
+	params: [ 'device' ],
+	expect: { results: [] }
+});
 const callSystemBoard = rpc.declare({
 	object: 'system',
 	method: 'board',
 	expect: {}
+});
+const callMtkWifiBands = rpc.declare({
+	object: 'mtwifi',
+	method: 'band',
+	expect: { bands: [] }
 });
 
 let cachedIwinfoInfoMap = null;
@@ -43,6 +54,7 @@ let cachedIwinfoResolverPromise = null;
 let cachedAssocLists = Object.create(null);
 let pendingAssocLists = Object.create(null);
 let qcaRuntimeProbeHoldoffUntil = 0;
+let mtkMloBands = new Map();
 
 const qcaRuntimeProbeHoldoffKey = 'luci-qca-wireless-runtime-holdoff';
 const qcaRuntimeProbeHoldoff = 30000;
@@ -62,7 +74,12 @@ function mergeUniqueValues(...lists) {
 	return merged;
 }
 
+let runtimeIfnames = Object.create(null);
+
 function getQcaFallbackIfname(device, section) {
+	if (Object.prototype.hasOwnProperty.call(runtimeIfnames, section))
+		return runtimeIfnames[section];
+
 	if (/^ath\d+$/.test(String(section || '')))
 		return section;
 
@@ -252,13 +269,14 @@ function loadIwinfoResolver(force) {
 	if (!force && cachedIwinfoResolver != null)
 		return Promise.resolve(cachedIwinfoResolver);
 
-	const configuredDevices = getIwinfoDevicesFromConfig();
-	const deviceRequest = configuredDevices != null
-		? Promise.resolve(configuredDevices)
-		: L.resolveDefault(callIwinfoDevices(), []);
-
-	cachedIwinfoResolverPromise = deviceRequest.then((devices) => {
-		cachedIwinfoResolver = buildIwinfoResolver(devices, configuredDevices != null);
+	cachedIwinfoResolverPromise = network.getWifiRuntimeIfnames().then((names) => {
+		runtimeIfnames = names;
+		const configuredDevices = getIwinfoDevicesFromConfig();
+		return (configuredDevices != null ? Promise.resolve(configuredDevices)
+			: L.resolveDefault(callIwinfoDevices(), [])).then((devices) =>
+			buildIwinfoResolver(devices, configuredDevices != null));
+	}).then((resolver) => {
+		cachedIwinfoResolver = resolver;
 		cachedIwinfoResolverPromise = null;
 		return cachedIwinfoResolver;
 	}).catch(() => {
@@ -294,7 +312,18 @@ function loadIwinfoInfoMap(force) {
 
 		return Promise.all(queryTargets.map((name) =>
 			L.resolveDefault(callIwinfoInfoCompat(name), null).then((info) => [ name, info ])
-		)).then((entries) => {
+		)).then(async (entries) => {
+			const phyQueries = {};
+			for (const [ name, info ] of entries) {
+				if (info?.hardware?.id?.[0] != 0x14c3 || !/^phy\d+$/.test(info?.phy || ''))
+					continue;
+				phyQueries[info.phy] ??= L.resolveDefault(
+					fs.exec_direct('/usr/sbin/iw', [ 'phy', info.phy, 'info' ]), '');
+			}
+			for (const [ name, info ] of entries) {
+				if (phyQueries[info?.phy])
+					info.theoretical_bitrate = calculateEhtCapabilityRate(info, await phyQueries[info.phy]);
+			}
 			const nextMap = {};
 
 			for (const [ name, info ] of entries)
@@ -366,6 +395,10 @@ function isQcaWifiHwtype(hwtype) {
 	return (hwtype == 'qcawifi' || hwtype == 'qcawificfg80211');
 }
 
+function isMtkWifiHwtype(hwtype) {
+	return (hwtype == 'mt_dbdc' || hwtype == 'mtkwifi');
+}
+
 function suspendQcaRuntimeProbes() {
 	qcaRuntimeProbeHoldoffUntil = Date.now() + qcaRuntimeProbeHoldoff;
 
@@ -426,18 +459,21 @@ function isNetworkDisplayUp(radioNet) {
 	if (radioNet.isUp())
 		return true;
 
-	if ((hwtype == 'mt_dbdc' || isQcaWifiHwtype(hwtype)) && radioNet.getMode() == 'ap')
+	if ((isMtkWifiHwtype(hwtype) || isQcaWifiHwtype(hwtype)) && radioNet.getMode() == 'ap')
 		return !isNetworkDisabled(radioNet);
 
 	return false;
 }
 
 function getRadioDisplayName(radioDev) {
+	const info = cachedIwinfoInfoMap?.[radioDev.getName()];
+	if (info?.hardware?.name && !/^Generic(?:\s|$)/i.test(info.hardware.name))
+		return info.hardware.name + (info.hwmodes_text ? ' 802.11' + info.hwmodes_text : '');
 	const name = radioDev.getI18n().replace(/ Wireless Controller .+$/, '');
 	const hwtype = uci.get('wireless', radioDev.getName(), 'type');
 	const hwmode = uci.get('wireless', radioDev.getName(), 'hwmode') || '';
 
-	if (!/^Generic unknown$/.test(name) && !/^Generic 802\.11unknown$/.test(name))
+	if (!/^Generic(?:\s|$)/i.test(name))
 		return name;
 
 	if (!isQcaWifiHwtype(hwtype))
@@ -483,6 +519,8 @@ function formatConfigEncryption(enc) {
 
 	if (enc == '' || enc == 'none')
 		return _('None');
+	if (enc == 'owe')
+		return 'OWE';
 	if (enc == 'psk2' || enc.indexOf('psk2+') == 0)
 		return 'WPA2-PSK';
 	if (enc == 'psk' || enc.indexOf('psk+') == 0)
@@ -509,12 +547,43 @@ function formatConfigEncryption(enc) {
 	return enc;
 }
 
+// Keep an incompatible saved value visible as invalid, never silently replace it.
+function restrict6GHzChoices(option, getBand, allowed, message) {
+	let widget, section;
+	const update = function() {
+		if (!widget)
+			return;
+		widget.querySelectorAll('option').forEach(choice => {
+			const incompatible = getBand() == '6g' && !allowed.includes(choice.value);
+			choice.disabled = incompatible;
+			choice.hidden = incompatible && !choice.selected;
+		});
+	};
+	option.renderWidget = function(section_id, option_index, cfgvalue) {
+		section = section_id;
+		widget = form.ListValue.prototype.renderWidget.call(this, section_id, option_index, cfgvalue);
+		widget.addEventListener('change', update);
+		update();
+		return widget;
+	};
+	option.validate = function(section_id, value) {
+		return getBand() != '6g' || allowed.includes(value) || message;
+	};
+	return function() {
+		update();
+		if (widget)
+			option.triggerValidation(section);
+	};
+}
+
 function getConfigEncryptionValue(section_id, hwtype) {
 	const enc = String(uci.get('wireless', section_id, 'encryption') || '');
 	const sae = uci.get('wireless', section_id, 'sae');
 
 	if (enc == 'wep')
 		return 'wep-open';
+	if (isQcaWifiHwtype(hwtype) && uci.get('wireless', section_id, 'owe') == '1')
+		return 'owe';
 
 	if (isQcaWifiHwtype(hwtype) && sae == '1') {
 		if (enc == 'psk2' || enc.indexOf('psk2+') == 0)
@@ -548,23 +617,37 @@ function getConfigCipherValue(section_id, hwtype) {
 }
 
 function getDisplayEncryption(radioNet) {
+	const hwtype = uci.get('wireless', radioNet.getWifiDeviceName(), 'type');
+	const configured = getConfigEncryptionValue(radioNet.getName(), hwtype);
+	// The QCA iwinfo backend reports OWE and SAE as WPA2-PSK.
+	if (isQcaWifiHwtype(hwtype) && ['owe', 'sae', 'sae-mixed'].includes(configured))
+		return formatConfigEncryption(configured);
+
 	const encryption = radioNet.getActiveEncryption();
 
 	if (encryption && encryption != '-')
 		return encryption;
 
-	return formatConfigEncryption(getConfigEncryptionValue(radioNet.getName(), uci.get('wireless', radioNet.getWifiDeviceName(), 'type')));
+	return formatConfigEncryption(configured);
 }
 
 function getDisplayBSSID(radioNet) {
-	const bssid = uci.get('wireless', radioNet.getName(), 'macaddr') ||
-		uci.get('wireless', radioNet.getWifiDeviceName(), 'macaddr') ||
-		radioNet.getBSSID() || radioNet.getActiveBSSID();
+	// A radio MAC may differ from the BSSID of an individual virtual AP.
+	const target = cachedIwinfoResolver?.aliasMap[radioNet.getName()];
+	const candidates = [
+		cachedIwinfoInfoMap?.[target]?.bssid,
+		radioNet.getActiveBSSID(),
+		radioNet.getBSSID(),
+		uci.get('wireless', radioNet.getName(), 'macaddr')
+	];
 
-	if (bssid && bssid != '00:00:00:00:00:00')
-		return String(bssid).toUpperCase();
+	for (const bssid of candidates)
+		if (typeof bssid == 'string' &&
+		    /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(bssid) &&
+		    bssid != '00:00:00:00:00:00')
+			return bssid.toUpperCase();
 
-	return bssid || null;
+	return null;
 }
 
 function getFtIdentifier(radioNet) {
@@ -583,7 +666,7 @@ function isUnsetChannelValue(channel) {
 
 function shouldDisplayAutoChannel(hwtype, configChannel, runtimeChannel) {
 	return configChannel == 'auto' || runtimeChannel == 'auto' ||
-		((isQcaWifiHwtype(hwtype) || hwtype == 'mt_dbdc') && isUnsetChannelValue(configChannel));
+		((isQcaWifiHwtype(hwtype) || isMtkWifiHwtype(hwtype)) && isUnsetChannelValue(configChannel));
 }
 
 function isPlausibleTxPowerValue(txpower, hwtype) {
@@ -610,8 +693,6 @@ function getDisplayTxPower(radioNet) {
 
 		if (isPlausibleTxPowerValue(txpower, hwtype))
 			return txpower;
-		if (isPlausibleTxPowerValue(cfgvalue, hwtype))
-			return cfgvalue;
 		return null;
 	}
 
@@ -622,7 +703,8 @@ function getDisplayTxPower(radioNet) {
 		if (isPlausibleTxPowerValue(info != null ? info.txpower : null, hwtype))
 			return info.txpower;
 
-	if (isPlausibleTxPowerValue(cfgvalue, hwtype))
+	// mt_dbdc and rtwifi configure power as a percentage rather than dBm.
+	if (hwtype != 'mt_dbdc' && hwtype != 'rtwifi' && isPlausibleTxPowerValue(cfgvalue, hwtype))
 		return cfgvalue;
 
 	return null;
@@ -872,7 +954,7 @@ function normalizeIwinfoBitRate(rate) {
 	if (isNaN(rate) || rate <= 0)
 		return null;
 
-	return (rate > 100000) ? (rate / 1000) : rate;
+	return rate / 1000;
 }
 
 function getIwinfoInfoCandidates(radioNet) {
@@ -911,7 +993,50 @@ function getDisplayIwinfoBitRate(radioNet) {
 	return null;
 }
 
+/* EHT full-band PHY ceiling at GI 0.8 us, using advertised TX MCS/NSS.
+ * This is a capability estimate, never an observed station bitrate. */
+function calculateEhtCapabilityRate(info, phyInfo) {
+	const width = +(String(info?.htmode || '').match(/(20|40|80|160|320)$/)?.[1]);
+	const tones = { 20: 234, 40: 468, 80: 980, 160: 1960, 320: 3920 }[width];
+	if (!tones)
+		return null;
+
+	let best = 0;
+	for (const line of String(phyInfo || '').split('\n')) {
+		const m = line.match(/EHT bw\s*(<=|=)\s*(\d+) MHz, max NSS for MCS \d+-(\d+): Rx=\d+, Tx=(\d+)/);
+		if (!m || (m[1] == '=' ? width != +m[2] : width > +m[2]))
+			continue;
+		const nss = +m[4];
+		const bits = { 7: 5, 9: 20 / 3, 11: 25 / 3, 13: 10 }[+m[3]];
+		if (nss >= 1 && nss <= 8 && bits)
+			best = Math.max(best, tones * bits * nss / 13.6);
+	}
+	return best > 0 ? Math.round(best * 10) / 10 : null;
+}
+
+function getDisplayTheoreticalBitRate(radioNet) {
+	const device = radioNet.getWifiDeviceName();
+	const hwtype = uci.get('wireless', device, 'type');
+	if (!(isQcaWifiHwtype(hwtype) && radioNet.getMode() == 'ap') &&
+	    !(hwtype == 'mt_dbdc' && /^EHT/.test(uci.get('wireless', device, 'htmode') || '')))
+		return null;
+
+	for (const candidate of getIwinfoInfoCandidates(radioNet)) {
+		const info = cachedIwinfoInfoMap?.[candidate];
+		/* QSDK SIOCGIWRATE reports the BSS PHY ceiling in kbit/s. */
+		const rate = isQcaWifiHwtype(hwtype)
+			? +info?.bitrate / 1000 : info?.theoretical_bitrate;
+		if (rate > 0)
+			return rate;
+	}
+	return null;
+}
+
 function getDisplayBitRate(radioNet) {
+	if (isQcaWifiHwtype(uci.get('wireless', radioNet.getWifiDeviceName(), 'type')) &&
+	    radioNet.getMode() == 'ap')
+		return getDisplayTheoreticalBitRate(radioNet);
+
 	let rate = radioNet.getBitRate();
 	const hwmode = uci.get('wireless', radioNet.getWifiDeviceName(), 'hwmode') || '';
 	const htmode = uci.get('wireless', radioNet.getWifiDeviceName(), 'htmode') || '';
@@ -1168,7 +1293,6 @@ function parseIwPhyMaxWidthMap(stdout) {
 
 		const widthHint = rawLine.match(/Supported Channel Width:\s*(.+)$/);
 		if (widthHint) {
-			let maxWidth = 20;
 			const widths = [];
 
 			widthHint[1].replace(/\b(20|40|80|160|320)\s*MHz\b/g, function(_, mhz) {
@@ -1179,9 +1303,13 @@ function parseIwPhyMaxWidthMap(stdout) {
 				widths.push(160);
 
 			if (widths.length)
-				maxWidth = Math.max.apply(Math, widths);
+				mapping[currentPhy] = Math.max(mapping[currentPhy] || 0, Math.max.apply(Math, widths));
+			continue;
+		}
 
-			mapping[currentPhy] = Math.max(mapping[currentPhy] || 0, maxWidth);
+		const heWidth = rawLine.match(/HE(?:\s+(?:RX|TX) MCS and NSS set\s+|)(160|80\+80)(?:\s*MHz|\/5GHz)/);
+		if (heWidth) {
+			mapping[currentPhy] = Math.max(mapping[currentPhy] || 0, 160);
 			continue;
 		}
 
@@ -1302,7 +1430,7 @@ function isDisplayAssociated(radioNet, hwtype, mode, bssid, channel, disabled) {
 function getDisplaySignalPercent(radioNet, hwtype, is_assoc, disabled) {
 	if (disabled)
 		return -1;
-	if (hwtype == 'mt_dbdc')
+	if (isMtkWifiHwtype(hwtype) || (hwtype == 'rtwifi' && radioNet.getMode() == 'ap'))
 		return (radioNet.isUp() || is_assoc) ? 100 : -1;
 	if (isQcaWifiHwtype(hwtype) && radioNet.getMode() == 'ap')
 		return is_assoc ? 100 : 0;
@@ -1313,14 +1441,16 @@ function getDisplaySignalPercent(radioNet, hwtype, is_assoc, disabled) {
 }
 
 function getDisplaySignalValue(radioNet, hwtype, is_assoc) {
-	if ((hwtype == 'mt_dbdc' || (isQcaWifiHwtype(hwtype) && radioNet.getMode() == 'ap')) && is_assoc)
-		return getDisplayTxPower(radioNet) ?? 30;
+	if ((hwtype == 'mt_dbdc' || hwtype == 'rtwifi') && radioNet.getMode() == 'ap')
+		return is_assoc ? getDisplayTxPower(radioNet) : null;
+	if (isQcaWifiHwtype(hwtype) && radioNet.getMode() == 'ap' && is_assoc)
+		return getDisplayTxPower(radioNet);
 
 	return radioNet.getSignal();
 }
 
 function getDisplayNoiseValue(radioNet, hwtype, is_assoc) {
-	if ((hwtype == 'mt_dbdc' || (isQcaWifiHwtype(hwtype) && radioNet.getMode() == 'ap')) && is_assoc)
+	if ((isMtkWifiHwtype(hwtype) || ((hwtype == 'rtwifi' || isQcaWifiHwtype(hwtype)) && radioNet.getMode() == 'ap')) && is_assoc)
 		return null;
 
 	return radioNet.getNoise();
@@ -1346,7 +1476,7 @@ function renderStatusRow(pairs, className) {
 	return added ? row : null;
 }
 
-function render_signal_badge(signalPercent, signalValue, noiseValue, wrap, mode) {
+function render_signal_badge(signalPercent, signalValue, noiseValue, wrap, mode, txpower = false) {
 	let icon = L.resource('icons/signal-075-100.svg'), title, value;
 
 	switch(true) {
@@ -1368,13 +1498,13 @@ function render_signal_badge(signalPercent, signalValue, noiseValue, wrap, mode)
 		}
 		else {
 			value = `${signalValue}\xa0${_('dBm')}`;
-			title = `${_('Signal')} ${signalValue} ${_('dBm')}`;
+			title = `${txpower ? _('Tx-Power') : _('Signal')} ${signalValue} ${_('dBm')}`;
 		}
 	}
 	else if (signalPercent > -1) {
 		switch (mode) {
 			case 'ap':
-				title = _('No client associated');
+				title = txpower ? _('Tx-Power') : _('No client associated');
 				break;
 
 			case 'sta':
@@ -1425,24 +1555,27 @@ function render_network_badge(radioNet) {
 	return render_signal_badge(
 		getDisplaySignalPercent(radioNet, hwtype, is_assoc, disabled),
 		getDisplaySignalValue(radioNet, hwtype, is_assoc),
-		getDisplayNoiseValue(radioNet, hwtype, is_assoc), false, radioNet.getMode());
+		getDisplayNoiseValue(radioNet, hwtype, is_assoc), false, radioNet.getMode(),
+		(hwtype == 'mt_dbdc' || hwtype == 'rtwifi') && radioNet.getMode() == 'ap');
 }
 
 function render_radio_status(radioDev, wifiNets) {
 	const name = getRadioDisplayName(radioDev);
 	const node = E('div', [ E('big', {}, E('strong', {}, name)), E('div') ]);
-	let channel, frequency, bitrate;
+	let channel, frequency, bitrate, theoretical;
 
 	wifiNets.forEach(wifiNet => {
 		channel   = channel   ?? getDisplayChannel(wifiNet);
 		frequency = frequency ?? getDisplayFrequency(wifiNet, channel);
 		bitrate   = bitrate   ?? getDisplayBitRate(wifiNet);
+		theoretical = theoretical ?? getDisplayTheoreticalBitRate(wifiNet);
 	});
 
 	if (isRadioDisplayUp(radioDev, wifiNets))
 		L.itemlist(node.lastElementChild, [
 			_('Channel'), `${channel || '?'} (${frequency || '?'} ${_('GHz')})`,
-			_('Bitrate'), `${bitrate || '?'} ${_('Mbit/s')}`
+			theoretical != null ? _('Theoretical bitrate') : _('Bitrate'),
+			`${theoretical ?? bitrate ?? '?'} ${_('Mbit/s')}`
 		], ' | ');
 	else
 		node.lastElementChild.appendChild(E('em', _('Device is not active')));
@@ -1478,6 +1611,255 @@ function render_network_status(radioNet) {
 	], [ ' | ', E('br') ]);
 }
 
+function getMldMemberNetworks(section_id, wifiNets) {
+	const links = String(uci.get('wireless', section_id, 'iface') || '').trim().split(/\s+/).filter(Boolean);
+	const networks = Array.isArray(wifiNets) ? wifiNets : [];
+	const wifiIfaces = uci.sections('wireless', 'wifi-iface');
+
+	return links.map(function(link) {
+		const network = networks.filter(function(radioNet) {
+			return radioNet.getName() == link || radioNet.getIfname() == link;
+		})[0];
+		const iface = wifiIfaces.filter(function(wifiIface) {
+			return wifiIface['.name'] == link || wifiIface.ifname == link;
+		})[0];
+
+		return {
+			name: link,
+			network: network,
+			section: network ? network.getName() : (iface ? iface['.name'] : null)
+		};
+	});
+}
+
+function render_mld_member_status(section_id, wifiNets, section) {
+	const members = getMldMemberNetworks(section_id, wifiNets);
+
+	if (!members.length)
+		return E('em', _('None'));
+
+	return E('div', { 'class': 'mlo-member-links' }, members.map(function(member) {
+		const networkName = member.network ? member.network.getIfname() : member.name;
+		const networkSection = member.network ? member.network.getName() : null;
+		const title = networkSection && networkSection != networkName
+			? `${networkName} (${networkSection})`
+			: networkName;
+		const actions = [];
+		let status;
+
+		if (member.section && section && typeof section.renderMoreOptionsModal == 'function') {
+			actions.push(E('button', {
+				'class': 'cbi-button cbi-button-action',
+				'title': _('Edit this MLO member interface'),
+				'click': function(ev) {
+					ev.preventDefault();
+					return section.renderMoreOptionsModal(member.section);
+				}
+			}, _('Edit')));
+		}
+
+		if (member.network) {
+			const bitrate = getDisplayBitRate(member.network);
+			const disabled = isNetworkDisabled(member.network);
+			const mode = member.network.getActiveMode();
+			const bssid = getDisplayBSSID(member.network);
+			const channel = getDisplayChannel(member.network);
+			const hwtype = uci.get('wireless', member.network.getWifiDeviceName(), 'type');
+			const is_assoc = isDisplayAssociated(member.network, hwtype, mode, bssid, channel, disabled);
+
+			status = E('div', { 'style': 'margin-top:0.35em;' }, [
+				E('div', {}, [
+					_('Mode'), ': ', mode, ' | ',
+					_('BSSID'), ': ', is_assoc ? bssid : '?', ' | ',
+					_('Channel'), ': ', is_assoc ? channel : '?', ' | ',
+					_('Bitrate'), ': ', is_assoc ? `${bitrate || '?'} ${_('Mbit/s')}` : '?'
+				]),
+			]);
+		}
+		else {
+			status = E('em', _('Interface is not available'));
+		}
+
+		return E('div', {
+			'class': 'mlo-member-link',
+			'style': 'display:flex; align-items:flex-start; justify-content:space-between; gap:1em; margin:0.5em 0 0.5em 1.5em; padding:0.75em 1em; border-left:3px solid #bbb; background:rgba(127,127,127,0.08);'
+		}, [
+			E('div', { 'style': 'min-width:0; flex:1;' }, [
+				E('strong', { 'style': 'display:block; margin-bottom:0.35em;' }, title),
+				status
+			]),
+			actions.length ? E('div', { 'class': 'cbi-section-actions', 'style': 'flex:0 0 auto; margin-left:auto; text-align:right;' }, actions) : null
+		]);
+	}));
+}
+
+// MTK builds an MLD from per-interface settings. Never apply these settings to
+// mac80211 or other vendor stacks, which may also use wifi-mld sections.
+function get_mld_members(section_id) {
+	return String(uci.get('wireless', section_id, 'iface') || '').trim().split(/\s+/).filter(Boolean);
+}
+
+function supportsMtkMlo(device, hwtype) {
+	if (!isMtkWifiHwtype(hwtype))
+		return false;
+
+	if (mtkMloBands.has(device))
+		return mtkMloBands.get(device);
+
+	// The legacy MTWIFI7 backend uses its own netifd driver and has no band RPC.
+	return hwtype == 'mtkwifi';
+}
+
+function get_mtk_mld_member(member) {
+	const iface = uci.sections('wireless', 'wifi-iface').filter(function(s) {
+		return s['.name'] == member || s.ifname == member;
+	})[0];
+	return iface && iface.mode == 'ap' && supportsMtkMlo(iface.device, uci.get('wireless', iface.device, 'type'))
+		? iface : null;
+}
+
+function is_mtk_mld(section_id) {
+	const members = get_mld_members(section_id);
+	return uci.get('wireless', section_id, 'mode') == 'ap' && members.length == 2 &&
+		members.every(function(member) { return !!get_mtk_mld_member(member); });
+}
+
+function mld_band_default_ssid(name) {
+	return /^rai/.test(String(name || '')) ? 'QWRT-5G' : 'QWRT-2.4G';
+}
+
+// MLO needs EHT on every radio. Remember the standalone mode for disable/delete.
+function sync_mld_device_mode(iface, enabled) {
+	const device = iface && iface.device;
+	if (!device) return;
+	const mode = uci.get('wireless', device, 'htmode') || '';
+	const previous = uci.get('wireless', device, 'mlo_prev_htmode');
+	if (enabled) {
+		if (!/^EHT/.test(mode)) {
+			if (!previous) uci.set('wireless', device, 'mlo_prev_htmode', mode);
+			const width = mode.match(/(20|40|80|160)$/);
+			uci.set('wireless', device, 'htmode', 'EHT' + (width ? width[1] : '80'));
+		}
+	} else if (previous) {
+		uci.set('wireless', device, 'htmode', previous);
+		uci.unset('wireless', device, 'mlo_prev_htmode');
+	}
+}
+
+function restore_mld_members(section_id, members) {
+	members = members || get_mld_members(section_id);
+	const self_owned = ['ssid', 'encryption', 'key', 'ieee80211w'];
+
+	members.forEach(function(member) {
+		const iface = get_mtk_mld_member(member);
+		if (!iface)
+			return;
+		const name = iface['.name'];
+		sync_mld_device_mode(iface, false);
+		uci.unset('wireless', name, 'mld_group');
+		if (!uci.get('wireless', name, 'mlo_prev'))
+			return;
+
+		self_owned.forEach(function(opt) {
+			const prev = uci.get('wireless', name, 'mlo_prev_' + opt);
+			if (prev) {
+				uci.set('wireless', name, opt, prev);
+			} else {
+				uci.unset('wireless', name, opt);
+			}
+			uci.unset('wireless', name, 'mlo_prev_' + opt);
+		});
+		uci.unset('wireless', name, 'mlo_prev');
+	});
+}
+
+function sync_mld_to_members(section_id) {
+	if (!is_mtk_mld(section_id))
+		return;
+	const members = get_mld_members(section_id);
+
+	const disabled = uci.get('wireless', section_id, 'disabled') == '1';
+	if (disabled) {
+		restore_mld_members(section_id);
+		return;
+	}
+
+	const ssid = uci.get('wireless', section_id, 'ssid');
+	const enc = uci.get('wireless', section_id, 'encryption');
+	const key = uci.get('wireless', section_id, 'key');
+	const mfp = uci.get('wireless', section_id, 'ieee80211w');
+	const self_owned = ['ssid', 'encryption', 'key', 'ieee80211w'];
+
+	members.forEach(function(member) {
+		const iface = get_mtk_mld_member(member);
+		const name = iface['.name'];
+
+		// An already grouped legacy interface has no reliable standalone SSID.
+		if (!uci.get('wireless', name, 'mlo_prev')) {
+			self_owned.forEach(function(opt) {
+				let value = uci.get('wireless', name, opt) || '';
+				if (opt == 'ssid' && uci.get('wireless', name, 'mld_group') && value == ssid)
+					value = mld_band_default_ssid(name);
+				uci.set('wireless', name, 'mlo_prev_' + opt, value);
+			});
+			uci.set('wireless', name, 'mlo_prev', '1');
+		}
+
+		sync_mld_device_mode(iface, true);
+		uci.set('wireless', name, 'mld_group', '1');
+		if (ssid) uci.set('wireless', name, 'ssid', ssid);
+		if (enc) uci.set('wireless', name, 'encryption', enc);
+		if (key) uci.set('wireless', name, 'key', key);
+		if (mfp) uci.set('wireless', name, 'ieee80211w', mfp);
+	});
+}
+
+function render_mld_status(section_id, wifiNets, section) {
+	const disabled = uci.get('wireless', section_id, 'disabled') == '1';
+	const links = L.toArray(String(uci.get('wireless', section_id, 'iface') || '').trim().split(/\s+/).filter(Boolean));
+	const members = links.length ? render_mld_member_status(section_id, wifiNets, section) : _('None');
+
+	return E('div', { 'class': 'mlo-group-status' }, [
+		E('div', { 'style': 'font-size:1.1em; font-weight:bold; margin-bottom:0.5em;' }, [
+			E('div', {}, [ _('SSID'), ': ', uci.get('wireless', section_id, 'ssid') || '?' ]),
+			E('div', {}, [ _('Mode'), ': ', _('MLO access point') ]),
+			E('div', {}, [ _('Encryption'), ': ', formatConfigEncryption(uci.get('wireless', section_id, 'encryption')) ])
+		]),
+		E('div', { 'style': 'margin-bottom:0.5em;' }, [
+			E('em', disabled ? _('MLO group is disabled') : _('MLO group is enabled'))
+		]),
+		E('div', { 'style': 'margin-left:0.5em;' }, [
+			E('strong', {}, _('Member links')),
+			members
+		])
+	]);
+}
+
+function render_mld_badge(section_id) {
+	const disabled = uci.get('wireless', section_id, 'disabled') == '1';
+
+	return E('div', { 'class': 'center' }, [
+		E('div', { 'class': 'wireless-radio-badge' }, [
+			E('img', {
+				'src': L.resource('icons/wifi%s.svg').format(disabled ? '_disabled' : ''),
+				'title': _('Multi-Link Operation')
+			})
+		])
+	]);
+}
+
+function isMldMemberNetwork(radioNet) {
+	const section = radioNet.getName();
+	const ifname = radioNet.getIfname();
+
+	return uci.sections('wireless', 'wifi-mld').some(function(mld) {
+		if (!is_mtk_mld(mld['.name']) || mld.disabled == '1')
+			return false;
+		const members = String(mld.iface || '').trim().split(/\s+/).filter(Boolean);
+		return members.indexOf(section) >= 0 || (ifname && members.indexOf(ifname) >= 0);
+	});
+}
+
 function render_modal_status(node, radioNet) {
 	if (!radioNet) return;
 
@@ -1485,7 +1867,8 @@ function render_modal_status(node, radioNet) {
 	const bssid = getDisplayBSSID(radioNet);
 	const channel = getDisplayChannel(radioNet);
 	const frequency = getDisplayFrequency(radioNet, channel);
-	const bitrate = getDisplayBitRate(radioNet);
+	const theoretical = getDisplayTheoreticalBitRate(radioNet);
+	const bitrate = theoretical ?? getDisplayBitRate(radioNet);
 	const hwtype = uci.get('wireless', radioNet.getWifiDeviceName(), 'type');
 	const disabled = isNetworkDisabled(radioNet);
 	const is_assoc = isDisplayAssociated(radioNet, hwtype, mode, bssid, channel, disabled);
@@ -1497,7 +1880,8 @@ function render_modal_status(node, radioNet) {
 
 	dom.content(node.firstElementChild, render_signal_badge(
 		getDisplaySignalPercent(radioNet, hwtype, is_assoc, disabled),
-		getDisplaySignalValue(radioNet, hwtype, is_assoc), noise, true, radioNet.getMode()));
+		getDisplaySignalValue(radioNet, hwtype, is_assoc), noise, true, radioNet.getMode(),
+		(hwtype == 'mt_dbdc' || hwtype == 'rtwifi') && radioNet.getMode() == 'ap'));
 
 	L.itemlist(node.lastElementChild, [
 		_('Mode'),       mode,
@@ -1508,7 +1892,8 @@ function render_modal_status(node, radioNet) {
 		getDisplayTxPowerLabel(radioNet), (is_assoc && txpower != null) ? `${txpower} ${_('dBm')}` : null,
 		_('Signal'),     (is_assoc && noise != null) ? `${radioNet.getSignal()} ${_('dBm')}` : null,
 		_('Noise'),      (is_assoc && noise != null) ? `${noise} ${_('dBm')}` : null,
-		_('Bitrate'),    is_assoc ? `${bitrate ?? 0} ${_('Mbit/s')}` : null,
+		theoretical != null ? _('Theoretical bitrate') : _('Bitrate'),
+		                is_assoc ? `${bitrate ?? 0} ${_('Mbit/s')}` : null,
 		_('Country'),    is_assoc ? getDisplayCountryCode(radioNet) : null
 	], [ ' | ', E('br'), E('br'), E('br'), E('br'), E('br'), ' | ', E('br'), ' | ' ]);
 
@@ -1646,9 +2031,11 @@ var CBIWifiFrequencyValue = form.Value.extend({
 		const bandval = uci.get('wireless', device_section, 'band');
 		const cfg_channel = uci.get('wireless', device_section, 'channel');
 		const chval = +cfg_channel;
-		const allow_auto = (hwtype == 'mt_dbdc' || isQcaWifiHwtype(hwtype) ||
+		const allow_auto = (isMtkWifiHwtype(hwtype) || isQcaWifiHwtype(hwtype) ||
 			cfg_channel == 'auto' || L.hasSystemFeature('hostapd', 'acs'));
-		const configOnly = isConfigWifiDeviceDisabled(device_section) ||
+		const queryDevice = isQcaWifiHwtype(hwtype)
+			? cachedIwinfoResolver?.aliasMap[device_section] : device_section;
+		const configOnly = !queryDevice || isConfigWifiDeviceDisabled(device_section) ||
 			(isQcaWifiHwtype(hwtype) && areQcaRuntimeProbesSuspended());
 		const configDevice = configOnly
 			? network.getWifiDevicesFromConfig().find((device) => device.getName() == device_section)
@@ -1656,11 +2043,12 @@ var CBIWifiFrequencyValue = form.Value.extend({
 
 		return Promise.all([
 			configOnly ? configDevice : network.getWifiDevice(device_section),
-			configOnly ? [] : this.callFrequencyList(device_section),
-			configOnly ? {} : this.callDeviceInfo(device_section),
+			configOnly ? [] : this.callFrequencyList(queryDevice),
+			configOnly ? {} : this.callDeviceInfo(queryDevice),
 			configOnly ? {} : L.resolveDefault(this.callWirelessStatus(), {}),
 			!configOnly && isQcaWifiHwtype(hwtype) ? L.resolveDefault(fs.exec_direct('/usr/sbin/iw', [ 'dev' ]), '') : '',
-			!configOnly && isQcaWifiHwtype(hwtype) ? L.resolveDefault(fs.exec_direct('/usr/sbin/iw', [ 'phy' ]), '') : ''
+			!configOnly && isQcaWifiHwtype(hwtype) ? L.resolveDefault(fs.exec_direct('/usr/sbin/iw', [ 'phy' ]), '') : '',
+			isQcaWifiHwtype(hwtype) ? L.resolveDefault(fs.read('/sys/class/net/' + (uci.get('wireless', device_section, 'phy') || device_section) + '/device/uevent'), '') : ''
 		]).then(L.bind(function(data) {
 			const wifidevs = data[0];
 			const freqlist = data[1];
@@ -1680,6 +2068,7 @@ var CBIWifiFrequencyValue = form.Value.extend({
 			this.devinfo = devinfo;
 			this.devcfg = devcfg;
 			this.iwPhyMaxWidth = iwPhyName ? iwPhyWidthMap[iwPhyName] : null;
+			this.qca8074v1 = /^OF_COMPATIBLE_[0-9]+=qcom,cnss-qca8074$/m.test(data[6]);
 			this.hwtype = hwtype;
 
 			this.channels = {
@@ -1749,6 +2138,12 @@ var CBIWifiFrequencyValue = form.Value.extend({
 			if (!htmode_values.length)
 				htmode_values = L.toArray(devinfo.htmodes);
 
+			// Config-only WifiDevice instances default to b/g, even for a 5 GHz radio.
+			if (isQcaWifiHwtype(hwtype) && Array.isArray(devinfo.hwmodes))
+				hwmode_values = devinfo.hwmodes;
+			if (isQcaWifiHwtype(hwtype) && Array.isArray(devinfo.htmodes))
+				htmode_values = devinfo.htmodes;
+
 			if (!hwmode_values.length) {
 				if (/^11be/.test(hwval) || /^EHT/.test(htval))
 					hwmode_values = [ 'be' ];
@@ -1794,7 +2189,7 @@ var CBIWifiFrequencyValue = form.Value.extend({
 				const qca_has_ac = qca_has_ax || has_ac || /^11ac/.test(hwval);
 				const qca_has_n = qca_has_ac || hwmodelist.n || /^11n/.test(hwval);
 				const qca_has_htinfo = (Object.keys(htmodelist).length > 0);
-				const qca_max_width = this.iwPhyMaxWidth || Infinity;
+				const qca_max_width = this.qca8074v1 ? 80 : (this.iwPhyMaxWidth || Infinity);
 				const qca_ht20 = !!(!qca_has_htinfo || htmodelist.HT20 || htmodelist.VHT20 || htmodelist.HE20 || htmodelist.EHT20 || /^HT20$/.test(htval));
 				const qca_ht40 = !!(!qca_has_htinfo || htmodelist.HT40 || htmodelist.VHT40 || htmodelist.HE40 || htmodelist.EHT40 || /^HT40$/.test(htval));
 				const qca_ht80 = (!!(!qca_has_htinfo || htmodelist.VHT80 || htmodelist.HE80 || htmodelist.EHT80 || /^HT80$/.test(htval)) && qca_max_width >= 80);
@@ -1802,7 +2197,8 @@ var CBIWifiFrequencyValue = form.Value.extend({
 				const qca_ht320 = (!!(htmodelist.EHT320 || /^HT320$/.test(htval)) && qca_max_width >= 320);
 
 				this.modes = [
-					'', 'Legacy', { available: false },
+					'', hwtype == 'qcawifi' ? (hwmodelist.a ? 'A' : 'B/G') : 'Legacy',
+					{ available: hwtype == 'qcawifi' && (hwmodelist.a || hwmodelist.b || hwmodelist.g) },
 					'n', 'N', { available: qca_has_n },
 					'ac', 'AC', { available: qca_has_ac },
 					'ax', 'AX', { available: qca_has_ax },
@@ -1820,7 +2216,7 @@ var CBIWifiFrequencyValue = form.Value.extend({
 						'HT40', '40 MHz', { available: qca_ht40 },
 						'HT80', '80 MHz', { available: qca_ht80 },
 						'HT160', '160 MHz', { available: qca_ht160 },
-						'HT80_80', '80+80 MHz', { available: /^HT80_80$/.test(htval) }
+						'HT80_80', '80+80 MHz', { available: !this.qca8074v1 && /^HT80_80$/.test(htval) }
 					],
 					'ax': [
 						'HT20', '20 MHz', { available: qca_ht20 },
@@ -1837,13 +2233,20 @@ var CBIWifiFrequencyValue = form.Value.extend({
 					]
 				};
 
+				if (hwtype == 'qcawifi')
+					for (let i = 0; i < this.htmodes.ac.length; i += 3)
+						this.htmodes.ac[i] = this.htmodes.ac[i].replace(/^HT/, 'VHT');
+
 				this.bands = {
 					'': [
 						'2g', '2.4 GHz', { available: has_band_channels('2g') },
 						'5g', '5 GHz', { available: has_band_channels('5g') },
 						'6g', '6 GHz', { available: has_band_channels('6g') }
 					],
-					'n': [ '2g', '2.4 GHz', { available: has_band_channels('2g') } ],
+					'n': [
+						'2g', '2.4 GHz', { available: has_band_channels('2g') },
+						'5g', '5 GHz', { available: hwtype == 'qcawifi' && has_band_channels('5g') }
+					],
 					'ac': [ '5g', '5 GHz', { available: has_band_channels('5g') } ],
 					'ax': [
 						'2g', '2.4 GHz', { available: has_band_channels('2g') },
@@ -1932,7 +2335,11 @@ var CBIWifiFrequencyValue = form.Value.extend({
 
 		if (Number.isInteger(vals?.selected)) sel.selectedIndex = vals.selected;
 
-		sel.parentNode.style.display = (sel.options.length <= (sel.classList.contains('band') ? 0 : 1)) ? 'none' : '';
+		const showFixedWidth = this.hwtype == 'mt_dbdc' &&
+			sel.classList.contains('htmode') && sel.options.length == 1 &&
+			sel.options[0].value == 'EHT320';
+		const minOptions = (sel.classList.contains('band') || showFixedWidth) ? 0 : 1;
+		sel.parentNode.style.display = sel.options.length <= minOptions ? 'none' : '';
 		sel.vals = vals;
 	},
 
@@ -2016,6 +2423,10 @@ var CBIWifiFrequencyValue = form.Value.extend({
 			const valueName = String(value || '');
 
 			if (bandName == '2g' && /(80_80|80|160|320)/.test(valueName))
+				meta.available = false;
+
+			if (this.hwtype == 'mt_dbdc' && bandName == '6g' &&
+			    /^EHT/.test(valueName) && valueName != 'EHT320')
 				meta.available = false;
 
 			if (bandName != '6g' && /320/.test(valueName))
@@ -2240,6 +2651,11 @@ var CBIWifiFrequencyValue = form.Value.extend({
 			E('br', { 'style': 'clear:left' })
 		]);
 
+		elem.addEventListener('change', () => {
+			if (this.onBandChange)
+				this.onBandChange();
+		});
+
 		return this.setInitialValues(section_id, elem, cfgvalue);
 	},
 
@@ -2264,6 +2680,13 @@ var CBIWifiFrequencyValue = form.Value.extend({
 		];
 	},
 
+	validate: function(section_id, value) {
+		if (this.hwtype == 'mt_dbdc' && value && value[2] == '6g' &&
+		    value[0] == 'be' && value[1] != 'EHT320')
+			return _('This 6 GHz Wi-Fi 7 profile requires 320 MHz.');
+		return true;
+	},
+
 	write: function(section_id, value) {
 		const config_name = this.uciconfig ?? this.section.uciconfig ?? this.map.config;
 		const config_section = this.getDeviceSection(section_id);
@@ -2284,10 +2707,9 @@ var CBIWifiFrequencyValue = form.Value.extend({
 			const qcaBand = (hwtype == 'qcawificfg80211') ? getQcaBandCode(band) : null;
 
 			if (hwtype == 'qcawifi') {
-				if (mode == 'ac')
-					hwmode = '11ac';
-				else if (mode == 'n')
-					hwmode = '11ng';
+				// QCA10 netifd uses the band in hwmode and HT/VHT in htmode.
+				hwmode = band == '5g' ? '11a' : '11g';
+				setValue('htmode', mode == 'ac' ? htmode.replace(/^HT/, 'VHT') : (htmode || null));
 			}
 			else if (hwtype == 'qcawificfg80211') {
 				switch (mode) {
@@ -2316,7 +2738,7 @@ var CBIWifiFrequencyValue = form.Value.extend({
 		else if (this.useBandOption) {
 			setValue('band', band);
 
-			if (hwtype == 'mac80211')
+			if (hwtype == 'mac80211' || isMtkWifiHwtype(hwtype))
 				unsetValue('hwmode');
 		}
 		else {
@@ -2347,7 +2769,9 @@ var CBIWifiTxPowerValue = form.ListValue.extend({
 			return form.ListValue.prototype.load.apply(this, [section_id]);
 		}
 
-		return this.callTxPowerList(section_id).then(L.bind(function(pwrlist) {
+		const queryDevice = isQcaWifiHwtype(hwtype)
+			? cachedIwinfoResolver?.aliasMap[device_section] : section_id;
+		return (queryDevice ? this.callTxPowerList(queryDevice) : Promise.resolve([])).then(L.bind(function(pwrlist) {
 			this.powerval = this.wifiNetwork ? getDisplayTxPower(this.wifiNetwork) : null;
 			this.poweroff = this.wifiNetwork ? this.wifiNetwork.getTXPowerOffset() : null;
 
@@ -2414,6 +2838,34 @@ var CBIWifiCountryValue = form.Value.extend({
 	}
 });
 
+function restrictQca6GHzChoices(option, getBand, allowed, message) {
+	let widget, section;
+	const update = function() {
+		if (!widget)
+			return;
+		widget.querySelectorAll('option').forEach(choice => {
+			const incompatible = getBand() == '6g' && !allowed.includes(choice.value);
+			choice.disabled = incompatible;
+			choice.hidden = incompatible && !choice.selected;
+		});
+	};
+	option.renderWidget = function(section_id, option_index, cfgvalue) {
+		section = section_id;
+		widget = form.ListValue.prototype.renderWidget.call(this, section_id, option_index, cfgvalue);
+		widget.addEventListener('change', update);
+		update();
+		return widget;
+	};
+	option.validate = function(section_id, value) {
+		return getBand() != '6g' || allowed.includes(value) || message;
+	};
+	return function() {
+		update();
+		if (widget)
+			option.triggerValidation(section);
+	};
+}
+
 return view.extend({
 	poll_status: function(map, data) {
 		const rows = map.querySelectorAll('.cbi-section-table-row[data-sid]');
@@ -2422,12 +2874,25 @@ return view.extend({
 			const section_id = row.getAttribute('data-sid');
 			const radioDev = data[1].filter(function(d) { return d.getName() == section_id; })[0];
 			const radioNet = data[2].filter(function(n) { return n.getName() == section_id; })[0];
+			const mldSection = uci.sections('wireless', 'wifi-mld').filter(function(mld) {
+				return mld['.name'] == section_id;
+			})[0];
 			const badge = row.querySelector('[data-name="_badge"] > div');
 			const stat = row.querySelector('[data-name="_stat"]');
 			const btns = row.querySelectorAll('.cbi-section-actions button');
-			const busy = btns[0].classList.contains('spinning') || btns[1].classList.contains('spinning') || btns[2].classList.contains('spinning');
 
-			if (radioDev) {
+			if (!radioDev && !radioNet && !mldSection)
+				return;
+
+			const busy = Array.from(btns).some(function(button) {
+				return button.classList.contains('spinning');
+			});
+
+			if (mldSection) {
+				dom.content(badge, render_mld_badge(section_id));
+				dom.content(stat, render_mld_status(section_id, data[2], this.overviewSection));
+			}
+			else if (radioDev) {
 				dom.content(badge, render_radio_badge(radioDev, data[2].filter(function(n) { return n.getWifiDeviceName() == radioDev.getName(); })));
 				dom.content(stat, render_radio_status(radioDev, data[2].filter(function(n) { return n.getWifiDeviceName() == radioDev.getName(); })));
 			}
@@ -2551,7 +3016,23 @@ return view.extend({
 			callSystemBoard()
 		]).then((data) => {
 			this.boardinfo = data[4] || {};
-			return data;
+			if (this.checkAnonymousSections())
+				return data;
+
+			const radios = uci.sections('wireless', 'wifi-device');
+			const tasks = [];
+			if (radios.some(radio => isMtkWifiHwtype(radio.type))) {
+				tasks.push(L.resolveDefault(callMtkWifiBands(), []).then((bands) => {
+					mtkMloBands = new Map(bands.map(band => [ band.device, band.mld === true ]));
+				}));
+			}
+			/* Config-only radios need their runtime iwinfo before the first render,
+			 * including QCA VAP names and MTK PHY capability rates. */
+			if (radios.some(radio =>
+				radio.type == 'mt_dbdc' ||
+				(isQcaWifiHwtype(radio.type) && !areQcaRuntimeProbesSuspended())))
+				tasks.push(loadIwinfoInfoMap(false));
+			return Promise.all(tasks).then(() => data);
 		});
 	},
 
@@ -2603,7 +3084,7 @@ return view.extend({
 	},
 
 	renderOverview: function(zones) {
-		let m, s, o;
+		let m, s, mld, o;
 		const ppeVpTarget = isPpeVpTarget(this.boardinfo);
 
 		m = new form.Map('wireless');
@@ -2651,7 +3132,12 @@ return view.extend({
 				rv.push(radio.getName());
 
 				this.wifis.forEach(wifi => {
-					if (wifi.getWifiDeviceName() == radio.getName())
+					const radioName = wifi.getWifiDeviceName();
+					const isUnusedMtkClient = isMtkWifiHwtype(uci.get('wireless', radioName, 'type')) &&
+						wifi.getMode() == 'sta' && wifi.get('disabled') == '1' && !wifi.getSSID();
+					const isMldMember = isMldMemberNetwork(wifi);
+
+					if (radioName == radio.getName() && !isUnusedMtkClient && !isMldMember)
 						rv.push(wifi.getName());
 				});
 			});
@@ -2782,6 +3268,15 @@ return view.extend({
 				 * Mode/Band/Channel/Width controls in the modal.
 				 */
 				o.ucisection = radioNet.getWifiDeviceName();
+				const frequencyOption = o;
+				const getSecurityBand = function() {
+					const device = radioNet.getWifiDeviceName();
+					const field = frequencyOption.map.findElement('data-field', frequencyOption.cbid(device));
+					const band = field && field.querySelector('select.band');
+					return band ? band.value : getConfiguredBand(hwtype,
+						uci.get('wireless', device, 'hwmode'), uci.get('wireless', device, 'channel'),
+						uci.get('wireless', device, 'band'), uci.get('wireless', device, 'htmode'));
+				};
 
 				if (hwtype == 'mac80211' || isQcaWifiHwtype(hwtype)) {
 					o = ss.taboption('general', CBIWifiTxPowerValue, 'txpower', _('Maximum transmit power'), _('Specifies the maximum transmit power the wireless radio may use. Depending on regulatory requirements and wireless usage, the actual transmit power may be reduced by the driver.'));
@@ -2836,23 +3331,38 @@ return view.extend({
 					o.wifiNetwork = radioNet;
 
 					if (ppeVpTarget) {
-						o = ss.taboption('advanced', form.Flag, 'ppe_vp', _('Enable wireless PPE acceleration'));
+						o = ss.taboption('advanced', form.Flag, 'ppe_vp', _('Enable wireless PPE acceleration'),
+							_('Direct Switch (DS): Wi-Fi exchanges packets with PPE directly, without passing them through the CPU.'));
 						o.ucisection = radioNet.getName();
-						o.enabled = 'active';
+						o.enabled = '3';
 						o.disabled = 'none';
 						o.rmempty = false;
+						/* Direct Switch is ppe_vp 3. Any other type, or none set (the
+						 * driver script then uses Active VP), shows as enabled, so saving
+						 * switches it to Direct Switch instead of writing 'none'. */
 						o.cfgvalue = function(section_id) {
 							const value = uci.get('wireless', this.ucisection ?? section_id, 'ppe_vp');
-							return (value == null || value === '') ? 'active' : value;
+							return (value === 'none' || value === '0') ? 'none' : '3';
 						};
 					}
 				}
-				else if (hwtype == 'mt_dbdc') {
+				else if (isMtkWifiHwtype(hwtype)) {
 					o = ss.taboption('advanced', CBIWifiCountryValue, 'country', _('Country Code'));
 					o.wifiNetwork = radioNet;
 
+					o = ss.taboption('advanced', form.Value, 'macaddr', _('Default MAC address'), _('Override the physical radio MAC address. Leave empty to use the driver or EEPROM default. Do not use this for MBSSID or MLO member addresses.'));
+					o.datatype = 'macaddr';
+					o.placeholder = _('driver default');
+
 					o = ss.taboption('advanced', form.Flag, 'noscan', _('Force 40MHz mode'), _('Always use 40MHz channels even if the secondary channel overlaps. Using this option does not comply with IEEE 802.11n-2009!'));
 					o.depends({ '_freq': '2g', '!contains': true });
+					o.ucisection = radioNet.getWifiDeviceName();
+					o.default = o.enabled;
+					o.rmempty = false;
+
+					o = ss.taboption('advanced', form.Flag, 'csa', _('Enable CSA'), _('Announce channel switches to clients. Automatic channel selection remains available when disabled.'));
+					o.depends({ '_freq': '6g', '!contains': true });
+					o.ucisection = radioNet.getWifiDeviceName();
 					o.default = o.disabled;
 					o.rmempty = false;
 
@@ -2893,7 +3403,7 @@ return view.extend({
 				o = ss.taboption('general', form.ListValue, 'mode', _('Mode'),
 					(hwtype == 'mac80211' && !have_mesh) ? '<a id="installmesh" href="%s" target="_blank" rel="noreferrer">%s</a>'
 						.format(L.url('admin/system/package-manager') + '?query=wpad-mesh', _('802.11s? Install mesh wpad') ) : '');
-				if (hwtype == 'mt_dbdc') {
+				if (isMtkWifiHwtype(hwtype)) {
 					o.value('ap', _('Access Point'));
 					o.value('sta', _('Client'));
 				}
@@ -2929,7 +3439,7 @@ return view.extend({
 				o.depends('mode', 'sta-wds');
 				o.depends('mode', 'wds');
 
-				if (!(hwtype == 'mt_dbdc' && ifmode == 'ap')) {
+				if (!((isMtkWifiHwtype(hwtype) || hwtype == 'rtwifi') && ifmode == 'ap')) {
 					o = ss.taboption('general', form.Value, 'bssid', _('<abbr title="Basic Service Set Identifier">BSSID</abbr>'));
 					o.datatype = 'macaddr';
 				}
@@ -2970,7 +3480,7 @@ return view.extend({
 					});
 				};
 
-				if (hwtype == 'mac80211' || hwtype == 'mt_dbdc' || isQcaWifiHwtype(hwtype)) {
+				if (hwtype == 'mac80211' || isMtkWifiHwtype(hwtype) || isQcaWifiHwtype(hwtype)) {
 					o = ss.taboption('general', form.Flag, 'hidden', _('Hide <abbr title="Extended Service Set Identifier">ESSID</abbr>'), _('Where the ESSID is hidden, clients may fail to roam and airtime efficiency may be significantly reduced.'));
 					o.depends('mode', 'ap');
 
@@ -3171,6 +3681,15 @@ return view.extend({
 					o.depends('mode', 'ap-wds');
 					o.default = o.enabled;
 
+					if (hwtype == 'qcawifi' &&
+					    cachedIwinfoInfoMap?.[radioNet.getWifiDeviceName()]?.hwmodes?.includes('ac')) {
+						o = ss.taboption('advanced', form.Flag, 'vhtmubfer', _('MU-MIMO'));
+						o.depends('mode', 'ap');
+						o.depends('mode', 'ap-wds');
+						o.default = o.disabled;
+						o.rmempty = false;
+					}
+
 					o = ss.taboption('advanced', form.Flag, 'doth', '802.11h');
 					o.depends('mode', 'ap');
 					o.depends('mode', 'ap-wds');
@@ -3226,13 +3745,29 @@ return view.extend({
 					if ((e == 'sae' || e == 'sae-mixed') && (!c || c == 'auto'))
 						c = 'ccmp';
 
+					if (hwtype == 'mt_dbdc' && getSecurityBand() == '6g')
+						uci.set('wireless', section_id, 'ieee80211w', '2');
+
 					if (isQcaWifiHwtype(hwtype)) {
+						if (e == 'owe') {
+							stored_e = 'ccmp';
+							uci.set('wireless', section_id, 'owe', '1');
+							uci.set('wireless', section_id, 'ieee80211w', '2');
+							uci.unset('wireless', section_id, 'key');
+						}
+						else {
+							uci.unset('wireless', section_id, 'owe');
+						}
 						if (e == 'sae-mixed') {
 							stored_e = 'psk2';
 							uci.set('wireless', section_id, 'sae', '1');
 						}
 						else if (e == 'sae') {
 							uci.set('wireless', section_id, 'sae', '1');
+							if (getSecurityBand() == '6g') {
+								uci.set('wireless', section_id, 'sae_pwe', '1');
+								uci.set('wireless', section_id, 'ieee80211w', '2');
+							}
 						}
 						else {
 							uci.unset('wireless', section_id, 'sae');
@@ -3246,6 +3781,7 @@ return view.extend({
 				};
 
 				o = ss.taboption('encryption', form.ListValue, 'cipher', _('Cipher'));
+				const cipherOption = o;
 				o.depends('encryption', 'wpa');
 				o.depends('encryption', 'wpa2');
 				o.depends('encryption', 'wpa3');
@@ -3256,7 +3792,7 @@ return view.extend({
 				o.depends('encryption', 'psk2');
 				o.depends('encryption', 'wpa-mixed');
 				o.depends('encryption', 'psk-mixed');
-				if (hwtype != 'mt_dbdc')
+				if (!isMtkWifiHwtype(hwtype))
 					o.depends('encryption', 'psk');
 				o.value('auto', _('auto'));
 				o.value('ccmp', _('Force CCMP (AES)'));
@@ -3448,6 +3984,19 @@ return view.extend({
 					encr.value(crypto_mode[0], '%s (%s)'.format(crypto_mode[1], security_level));
 				});
 
+				if (isQcaWifiHwtype(hwtype) || hwtype == 'mt_dbdc') {
+					const updateEncryption = restrict6GHzChoices(encr, getSecurityBand,
+						['sae', 'owe'],
+						_('6 GHz requires WPA3-SAE or OWE.'));
+					const updateCipher = restrict6GHzChoices(cipherOption, getSecurityBand,
+						hwtype == 'mt_dbdc' ? ['auto', 'ccmp'] : ['auto', 'ccmp', 'ccmp256', 'gcmp', 'gcmp256'],
+						hwtype == 'mt_dbdc' ? _('This 6 GHz profile requires CCMP (AES).') : _('TKIP is not supported on 6 GHz.'));
+					frequencyOption.onBandChange = function() {
+						updateEncryption();
+						updateCipher();
+					};
+				}
+
 				// QR Code
 				o = ss.taboption('encryption', form.DummyValue, '_qrops', _('QR Code'),
 					_('SSID and passwords with URIencoded sequences (e.g. %20) may not work.'));
@@ -3479,7 +4028,7 @@ return view.extend({
 						for (const b of bytes) {
 							// printable = 0x20–0x3A and 0x3C–0x7E, but semicolon (0x3B) excluded
 							// anything *within* this range %encoded should be treated as printable literal(?)
-							// There seems to be a glaring bug in this WiFi spec. Ofc there are bugs. 
+							// There seems to be a glaring bug in this WiFi spec. Ofc there are bugs.
 							// By not encoding the "%" character, a string literal % with two successive
 							// digits is ambiguous. If the password contains "%20" which
 							// should be interpreted literally ['%', '2', '0'] and not " ", some
@@ -4066,7 +4615,7 @@ return view.extend({
 					o.depends({ ieee80211r: '1', ft_psk_generate_local: '' });
 					o.rmempty = true;
 				}
-				else if (hwtype == 'mt_dbdc') {
+				else if (isMtkWifiHwtype(hwtype)) {
 					const ft_identifier = getFtIdentifier(radioNet);
 
 					o = ss.taboption('advanced', form.Value, 'rssikick', _('Weak signal kick threshold'), _('Disconnect clients when the RSSI falls below this threshold. Units: dBm.'));
@@ -4091,9 +4640,24 @@ return view.extend({
 					o.depends('mode', 'ap');
 					o.rmempty = true;
 
+					o = ss.taboption('roaming', form.Flag, 'rrm_neighbor_report', _('Neighbour Report'), _('802.11k: Enable neighbor report via radio measurements.'));
+					o.depends({ ieee80211k: '1' });
+					o.default = o.enabled;
+					o.rmempty = false;
+
+					o = ss.taboption('roaming', form.Flag, 'rrm_beacon_report', _('Beacon Report'), _('802.11k: Enable beacon report via radio measurements.'));
+					o.depends({ ieee80211k: '1' });
+					o.default = o.enabled;
+					o.rmempty = false;
+
 					o = ss.taboption('roaming', form.Flag, 'ieee80211v', _('802.11v BSS Transition'), _('Enable BSS transition management for assisted roaming.'));
 					o.depends('mode', 'ap');
 					o.rmempty = true;
+
+					o = ss.taboption('roaming', form.Flag, 'bss_transition', _('BSS Transition'), _('802.11v: Basic Service Set (BSS) transition management.'));
+					o.depends({ ieee80211v: '1' });
+					o.default = o.enabled;
+					o.rmempty = false;
 
 					o = ss.taboption('roaming', form.Flag, 'ieee80211r', _('802.11r Fast Transition'), _('Enable fast roaming among access points that belong to the same mobility domain.'));
 					o.depends('mode', 'ap');
@@ -4307,7 +4871,7 @@ return view.extend({
 			const hwtype = uci.get('wireless', radioName, 'type');
 			const ifmode = radioNet.getMode();
 
-			if (hwtype == 'mt_dbdc' && ifmode == 'ap') {
+			if (isMtkWifiHwtype(hwtype) && ifmode == 'ap') {
 				const wifi_sections = uci.sections('wireless', 'wifi-iface');
 				let mbssid_num = 0;
 
@@ -4375,7 +4939,15 @@ return view.extend({
 		};
 
 		s.handleScanRefresh = function(radioDev, scanCache, table, stop) {
-			return radioDev.getScanList().then(L.bind(function(results) {
+			const radio = radioDev.getName();
+			const scan = isQcaWifiHwtype(uci.get('wireless', radio, 'type'))
+				? loadIwinfoResolver().then(function(resolver) {
+					const target = resolver.aliasMap[radio];
+					return target ? callIwinfoScanCompat(target) : [];
+				})
+				: radioDev.getScanList();
+
+			return scan.then(L.bind(function(results) {
 				const rows = [];
 
 				for (let r of results)
@@ -4504,7 +5076,7 @@ return view.extend({
 
 					uci.unset('wireless', radioDev.getName(), 'disabled');
 
-					if (hwtype == 'mt_dbdc') {
+					if (isMtkWifiHwtype(hwtype)) {
 						for (let ws of wifi_sections) {
 							if (ws.device == radioDev.getName() && ws.mode == 'sta') {
 								section_id = ws['.name'];
@@ -4528,7 +5100,7 @@ return view.extend({
 					const w = (bss.ht_operation.secondary_channel_offset == 'no secondary') ? 20 : 40;
 					uci.set('wireless', radioDev.getName(), 'htmode', 'HT'+w);
 				}
-				else if (hwtype != 'mt_dbdc') {
+				else if (!isMtkWifiHwtype(hwtype)) {
 					uci.unset('wireless', radioDev.getName(), 'htmode');
 				}
 
@@ -4685,7 +5257,7 @@ return view.extend({
 			if (bss.ssid != null) {
 				bssid = s2.option(form.Flag, 'bssid', _('Lock to BSSID'), _('Instead of joining any network with a matching SSID, only connect to the BSSID <code>%h</code>.').format(bss.bssid));
 				const radioType = uci.get('wireless', radioDev.getName(), 'type');
-				bssid.default = ['mt_dbdc', 'qcawifi', 'qcawificfg80211'].includes(radioType) ? '1' : '0';
+				bssid.default = (isMtkWifiHwtype(radioType) || isQcaWifiHwtype(radioType)) ? '1' : '0';
 			}
 
 			zone = s2.option(widgets.ZoneSelect, 'zone', _('Create / Assign firewall-zone'), _('Choose the firewall zone you want to assign to this interface. Select <em>unspecified</em> to remove the interface from the associated zone or fill out the <em>custom</em> field to define a new zone and attach the interface to it.'));
@@ -4711,7 +5283,7 @@ return view.extend({
 		s.handleAdd = function(radioDev, ev) {
 			const hwtype = uci.get('wireless', radioDev.getName(), 'type');
 
-			if (hwtype == 'mt_dbdc') {
+			if (isMtkWifiHwtype(hwtype)) {
 				const wifi_sections = uci.sections('wireless', 'wifi-iface');
 				let mbssid_num = 0;
 				const max_mbssid_num = 16;
@@ -4776,7 +5348,318 @@ return view.extend({
 				return render_network_status(inst);
 		};
 
-		return m.render().then(L.bind(function(m, nodes) {
+		const mldMemberOptions = [];
+		const mldMemberBands = {};
+		const mldMembers = uci.sections('wireless', 'wifi-iface');
+		const mldDevices = uci.sections('wireless', 'wifi-device');
+
+		mldMembers.forEach(function(iface) {
+			if (iface.mode != 'ap')
+				return;
+
+			const device = mldDevices.filter(function(dev) {
+				return dev['.name'] == iface.device;
+			})[0];
+			const hwtype = device ? device.type : null;
+			if (!supportsMtkMlo(iface.device, hwtype))
+				return;
+			const band = getConfiguredBand(hwtype, device.hwmode, device.channel, device.band, device.htmode);
+			const ifname = iface.ifname || iface['.name'];
+
+			if (!ifname || (band != '2g' && band != '5g'))
+				return;
+
+			mldMemberOptions.push({
+				value: iface['.name'],
+				ifname: ifname,
+				label: `${ifname} (${band == '2g' ? '2.4 GHz' : '5 GHz'})`,
+				band: band
+			});
+			mldMemberBands[iface['.name']] = band;
+		});
+
+		mldMemberOptions.sort(function(a, b) {
+			return a.band.localeCompare(b.band) || a.label.localeCompare(b.label);
+		});
+
+		if (mldMemberOptions.some(function(o) { return o.band == '2g'; }) &&
+		    mldMemberOptions.some(function(o) { return o.band == '5g'; })) {
+			mld = m.section(form.GridSection, 'wifi-mld', _('MLO Overview'));
+			mld.anonymous = true;
+			mld.addremove = true;
+			mld.nodescriptions = true;
+			mld.filter = function(section_id) {
+				return section_id == m.addedSection || is_mtk_mld(section_id);
+			};
+			mld.add_caption = _('Add MLO group');
+			mld.remove_caption = _('Delete MLO group');
+			this.overviewSection = s;
+			mld.modaltitle = function(section_id) {
+				return _('Edit MLO group “%s”').format(uci.get('wireless', section_id, 'ssid') || section_id);
+			};
+			mld.handleAdd = function(ev) {
+				if (uci.sections('wireless', 'wifi-mld').some(function(s) { return is_mtk_mld(s['.name']); })) {
+					ui.addNotification(null, E('p', _('This MediaTek driver supports one MLO group.')), 'warning');
+					return;
+				}
+
+				const section_id = 'mld' + uci.sections('wireless', 'wifi-mld').length;
+				let id = section_id;
+
+				while (uci.get('wireless', id))
+					id = 'mld' + (parseInt(id.substring(3), 10) + 1);
+
+				uci.add('wireless', 'wifi-mld', id);
+				uci.set('wireless', id, 'disabled', '0');
+				uci.set('wireless', id, 'mode', 'ap');
+				uci.set('wireless', id, 'ssid', 'MLO');
+				uci.set('wireless', id, 'encryption', 'sae');
+				uci.set('wireless', id, 'ieee80211w', '2');
+				m.addedSection = id;
+
+				return this.renderMoreOptionsModal(id);
+			};
+
+			mld.handleRemove = function(section_id, ev) {
+				restore_mld_members(section_id);
+				return form.TypedSection.prototype.handleRemove.apply(this, [section_id, ev]);
+			};
+			mld.handleToggle = function(section_id, ev) {
+				const disabled = uci.get('wireless', section_id, 'disabled') == '1';
+				if (disabled && !uci.get('wireless', section_id, 'key')) {
+					ui.addNotification(null, E('p', _('Set an MLO key and enable the group in its settings.')), 'info');
+					return this.renderMoreOptionsModal(section_id);
+				}
+
+				uci.set('wireless', section_id, 'disabled', disabled ? '0' : '1');
+				return this.map.save().then(function() {
+					return ui.changes.apply();
+				});
+			};
+			mld.handleModalSave = function(modalMap, ev) {
+				const mapNode = this.getActiveModalMap();
+				let activeMap = dom.findClassInstance(mapNode);
+				let saveTasks = activeMap.save(null, true);
+
+				while (activeMap.parent) {
+					activeMap = activeMap.parent;
+					saveTasks = saveTasks.then(L.bind(activeMap.load, activeMap))
+						.then(L.bind(activeMap.reset, activeMap));
+				}
+
+				return saveTasks.then(L.bind(this.handleModalCancel, this, modalMap, ev, true))
+					.then(() => this.map.save(null, true))
+					.catch(() => {});
+			};
+
+			mld.renderRowActions = function(section_id) {
+			const disabled = uci.get('wireless', section_id, 'disabled') == '1';
+			return E('td', { 'class': 'td middle cbi-section-actions' }, E('div', [
+				E('button', {
+					'class': 'cbi-button cbi-button-action',
+					'title': disabled ? _('Enable') : _('Disable'),
+					'click': ui.createHandlerFn(this, 'handleToggle', section_id)
+				}, disabled ? _('Enable') : _('Disable')),
+				E('button', {
+					'class': 'cbi-button cbi-button-action important',
+					'title': _('Edit this MLO group'),
+					'click': ui.createHandlerFn(this, 'renderMoreOptionsModal', section_id)
+				}, _('Edit')),
+				E('button', {
+					'class': 'cbi-button cbi-button-negative remove',
+					'title': _('Delete this MLO group'),
+					'click': ui.createHandlerFn(this, 'handleRemove', section_id)
+				}, _('Delete'))
+			]));
+		};
+
+			o = mld.option(form.DummyValue, '_badge');
+			o.modalonly = false;
+			o.textvalue = function(section_id) {
+				return render_mld_badge(section_id);
+			};
+
+			o = mld.option(form.DummyValue, '_stat');
+			o.modalonly = false;
+			o.textvalue = function(section_id) {
+				return render_mld_status(section_id, s.wifis, s);
+			};
+
+			o = mld.option(form.ListValue, 'mode', _('Mode'));
+			o.modalonly = true;
+			o.value('ap', _('Access Point'));
+			o.default = 'ap';
+			o.rmempty = false;
+
+			o = mld.option(form.Flag, 'disabled', _('Disable MLO group'));
+			o.modalonly = true;
+			o.enabled = '1';
+			o.disabled = '0';
+			o.default = '0';
+			o.rmempty = false;
+
+			o = mld.option(form.Value, 'ssid', _('MLO SSID'));
+			o.modalonly = true;
+			o.datatype = 'maxlength(32)';
+			o.rmempty = false;
+
+			o = mld.option(form.Value, 'iface', _('Member links'), _('Select one 2.4 GHz and one 5 GHz wireless interface for this MLO group.'));
+			o.modalonly = true;
+			o.rmempty = false;
+
+			o.cfgvalue = function(section_id) {
+				const configured = String(uci.get('wireless', section_id, 'iface') || '').trim().split(/\s+/).filter(Boolean);
+				const selected = { '2g': '', '5g': '' };
+
+				for (const link of configured) {
+					const option = mldMemberOptions.filter(function(item) {
+						return item.value == link || item.ifname == link;
+					})[0];
+
+					if (option && !selected[option.band])
+						selected[option.band] = option.value;
+				}
+
+				return [ selected['2g'], selected['5g'] ];
+			};
+
+			o.renderWidget = function(section_id, option_index, cfgvalue) {
+				const configured = String(uci.get('wireless', section_id, 'iface') || '')
+					.trim().split(/\s+/).filter(Boolean);
+				const selected = { '2g': '', '5g': '' };
+
+				configured.forEach(function(link) {
+					const option = mldMemberOptions.filter(function(item) {
+						return item.value == link || item.ifname == link;
+					})[0];
+
+					if (option && !selected[option.band])
+						selected[option.band] = option.value;
+				});
+
+				const selectForBand = function(band, label) {
+					const select = E('select', {
+						'class': `mld-member-${band}`,
+						'style': 'min-width:12em'
+					}, [
+						E('option', { 'value': '' }, _('Select an interface')),
+						...mldMemberOptions.filter(function(option) {
+							return option.band == band;
+						}).map(function(option) {
+							return E('option', {
+								'value': option.value
+							}, option.label);
+						})
+					]);
+
+					/* Set the native select value after creating the options so the
+					 * current UCI member is shown even when cfgvalue is normalized by CBI. */
+					select.value = selected[band];
+
+					return E('label', { 'style': 'display:inline-block; margin-right:1em;' }, [
+						label, E('br'), select
+					]);
+				};
+
+				return E('div', { 'class': 'mld-member-selects' }, [
+					selectForBand('2g', _('2.4 GHz interface')),
+					selectForBand('5g', _('5 GHz interface'))
+				]);
+			};
+
+			o.formvalue = function(section_id) {
+				const node = this.map.findElement('data-field', this.cbid(section_id));
+				return [
+					node.querySelector('.mld-member-2g').value,
+					node.querySelector('.mld-member-5g').value
+				];
+			};
+
+			o.validate = function(section_id, value) {
+				const values = Array.isArray(value) ? value.map(function(item) {
+					return String(item || '').trim();
+				}).filter(Boolean) : [];
+				const selectedBands = {};
+
+				if (values.length != 2 || !values[0] || !values[1])
+					return _('Both 2.4 GHz and 5 GHz interfaces must be selected.');
+
+				for (const value of values) {
+					const band = mldMemberBands[value];
+					if (!band)
+						return _('Select only wireless interfaces from the available 2.4 GHz and 5 GHz bands.');
+					if (selectedBands[band])
+						return _('Select no more than one interface from each band.');
+					selectedBands[band] = true;
+				}
+
+				if (!selectedBands['2g'] || !selectedBands['5g'])
+					return _('Select one 2.4 GHz interface and one 5 GHz interface.');
+
+				return true;
+			};
+
+			o.write = function(section_id, value) {
+				const values = Array.isArray(value) ? value.map(function(item) {
+					return String(item || '').trim();
+				}).filter(Boolean) : [];
+
+				if (values.length != 2)
+					return Promise.reject(new Error(_('Both 2.4 GHz and 5 GHz interfaces must be selected.')));
+
+				return form.Value.prototype.write.call(this, section_id, values.join(' '));
+			};
+
+			o = mld.option(form.ListValue, 'encryption', _('Encryption'));
+			o.modalonly = true;
+			o.value('sae', _('WPA3-SAE'));
+			o.default = 'sae';
+			o.rmempty = false;
+
+			o = mld.option(form.Value, 'key', _('Key'));
+			o.modalonly = true;
+			o.depends('encryption', 'sae');
+			o.datatype = 'wpakey';
+			o.password = true;
+			o.rmempty = false;
+
+			o = mld.option(form.ListValue, 'ieee80211w', _('Management frame protection'));
+			o.modalonly = true;
+			o.value('2', _('Required'));
+			o.default = '2';
+			o.rmempty = false;
+		}
+
+	// Keep MTK MLO members in sync before the map is saved.
+	if (mld) {
+		const __mldOrigSave = m.save;
+		const previousMembers = {};
+		uci.sections('wireless', 'wifi-mld').forEach(function(mld) {
+			if (is_mtk_mld(mld['.name']))
+				previousMembers[mld['.name']] = get_mld_members(mld['.name']);
+		});
+		m.save = function(cb, silent) {
+			return __mldOrigSave.call(this, function() {
+				const groups = uci.sections('wireless', 'wifi-mld').filter(function(mld) {
+					return is_mtk_mld(mld['.name']);
+				});
+				if (groups.length > 1)
+					throw new Error(_('This MediaTek driver supports one MLO group.'));
+				groups.forEach(function(mld) {
+					const id = mld['.name'];
+					const current = get_mld_members(id);
+					const removed = (previousMembers[id] || []).filter(function(member) {
+						return current.indexOf(member) < 0;
+					});
+					restore_mld_members(id, removed);
+					sync_mld_to_members(id);
+					previousMembers[id] = current;
+				});
+				if (cb) return cb();
+			}, silent);
+		};
+	}
+	return m.render().then(L.bind(function(m, nodes) {
 			let initialAssocRefresh = true;
 
 			poll.add(L.bind(function() {

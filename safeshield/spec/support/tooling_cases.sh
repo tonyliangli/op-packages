@@ -12,6 +12,8 @@ ss_case_tooling() (
 	[ -f "$SS_SPEC_ROOT/spec/statistics_spec.sh" ]
 	[ -f "$SS_SPEC_ROOT/spec/ucode_spec.sh" ]
 	[ -f "$SS_SPEC_ROOT/spec/tooling_spec.sh" ]
+	[ -f "$SS_SPEC_ROOT/spec/locking_spec.sh" ]
+	[ -f "$SS_SPEC_ROOT/files/usr/lib/safeshield/locking.sh" ]
 	[ -f "$SS_SPEC_ROOT/scripts/lint.sh" ]
 	[ -f "$SS_SPEC_ROOT/.github/workflows/lint-shell.yml" ]
 	ss_spec_assert_file_contains "$SS_SPEC_ROOT/.pre-commit-config.yaml" 'entry: sh scripts/lint.sh'
@@ -64,6 +66,9 @@ ss_case_dead_code_contract() (
 	! grep -Eq '^ss_detect_primary_mac\\(\\)[[:space:]]*\\{' "$BLOCKLIST"
 	! grep -F 'ss_debug=' "$CONFIG"
 	! grep -F '/lib/functions/network.sh' "$INIT"
+	! grep -F 'ss_license_key' "$CONFIG"
+	! grep -F 'license_key:' "$INIT"
+	! grep -Eq '^ss_mask_secret\(\)[[:space:]]*\{' "$UTILS"
 
 	# Keep the replacement/runtime contracts that made the retired helpers obsolete.
 	ss_spec_assert_file_contains "$BLOCKLIST" 'ss_identity_ensure "$model" "$arch"'

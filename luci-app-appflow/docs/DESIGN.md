@@ -135,11 +135,11 @@ participate and throttling is impossible by construction.
   accountable byte counts for sub-interval flows.
 
   **CORRECTED 2026-08-25. The two paragraphs below understated this, and the
-  review panel was right.** Once `purge_only_rescued` was instrumented and left
+  reviewers were right.** Once `purge_only_rescued` was instrumented and left
   running against ordinary traffic, it reported **13 purge-only flows out of
   1,341 seen, 0.97%**. Flows purged without ever receiving a `flow_stats` DO
   occur on netifyd 4.4.7. Before the defensive path was added, every one of them
-  lost its entire byte count silently, which is exactly what three carriers
+  lost its entire byte count silently, which is exactly what three reviewers
   predicted and what this section briefly called refuted.
 
   The refutation was under-powered, not wrong-headed: a 38-flow capture at a
@@ -149,7 +149,7 @@ participate and throttling is impossible by construction.
   rate it claims to exclude. The event-level evidence below is still accurate
   about what it saw; it simply did not see enough.
 
-  **Re-tested at the EVENT level 2026-08-24, after an adversarial review panel
+  **Re-tested at the EVENT level 2026-08-24, after an adversarial review
   independently reached the same prediction three times.** The 2026-08-22 result
   above is outcome-based: it shows the bytes landed, not why. Tapping netifyd's
   export socket directly for 170 s (`flow`/`flow_stats`/`flow_purge` per digest,
@@ -355,7 +355,7 @@ purge:
 
 > **The rest of this subsection is HISTORICAL and describes the state before
 > the fix above. It is kept because the reasoning is what led to the fix, but
-> nothing below is an open problem.** A review panel reading this document cold
+> nothing below is an open problem.** A reviewer reading this document cold
 > reported it as a live double-count, having entered mid-section, so if you are
 > skimming, stop here and go to §3.3.
 
@@ -582,7 +582,7 @@ Depends (from `Makefile` `LUCI_DEPENDS`): `netifyd`, `luci-base`,
   `conntrack.at`, i.e. on having read recently rather than on having read
   recently *and* found something.
 - **Byte conservation is now instrumented, not just asserted** (2026-08-24,
-  suggested by a panel juror). `status.bytes` reports `reported` (what netifyd
+  suggested by a reviewer). `status.bytes` reports `reported` (what netifyd
   said moved, before any clamp or shadow decision), `attributed` (what reached
   an aggregate), `shadowed` (what was deliberately dropped as a NAT twin) and
   `leaked` (the residual, which should be 0). Both silent byte-loss defects this
@@ -602,7 +602,7 @@ Depends (from `Makefile` `LUCI_DEPENDS`): `netifyd`, `luci-base`,
   fixed without an established-flow dump upstream. Documented in the
   README rather than hidden.
 - ~~**reshadow() exempted the flows it existed to correct**~~, FOUND by an
-  adversarial panel and FIXED 2026-08-24. `reshadow()` returned early on
+  adversarial review and FIXED 2026-08-24. `reshadow()` returned early on
   `dev_key == "router"`, which is exactly how a WAN-side capture of a NAT-ed
   client flow is classified, because netifyd reports the post-translation
   identity (§3.2). The conntrack twin resolution added earlier that day went
@@ -982,3 +982,41 @@ flow table. It is more revealing than either list alone, since it says which
 device used which application, and it is still far short of `flows`: no remote
 address, no port, no per-connection record. **`flows` remains unbound and
 ungranted.**
+
+## 16. Shipped in 1.1.3: netifyd 5.x, and a Router-row loss on every restart
+
+Found with a Docker test on 2026-10-12: OpenWrt 25.12.5 for x86 with Netify's
+own netifyd 5.2 packages, and the 4.4.7 from OpenWrt's feed as a control.
+
+**On 5.x, appflow looked healthy and received nothing.** 5.x moved the JSON
+export out of the agent into the `netify-sink-socket` plugin, which listens on
+`/var/run/netifyd/netify-sink.sock`. The old path still exists but is a
+different socket that accepts a connection and sends nothing, so status read
+"connected, 0 events": a quiet router. appflowd now uses the 5.x socket when
+the configured path is the 4.4 default and the 5.x socket exists, and flags a
+connection that has delivered nothing for a minute (`socket.silent`, plus a log
+line naming the plugins to enable). netifyd sends a status event every 15 s, so
+a silent minute is never normal.
+
+**Other 5.x differences handled:** the category list moved to
+`/etc/netifyd/netify-categories.json` (same format; without it every category
+read unclassified); `flow_dpi_update` and `flow_dpi_complete` are accepted and
+ignored rather than counted as unknown, since the `flow` event already carries
+the classification and the first `flow_stats` covers the bytes from the start;
+`agent_hello` now repeats every 15 s and is logged once per connection.
+
+**A shortfall leak.** Once in 133 updates on a slow, retransmitting flow, 5.x
+reported `total_bytes` growth larger than `local_bytes + other_bytes`, and the
+difference showed as `leaked`. The deltas are now scaled up to the growth in
+the same direction ratio, mirroring the existing clamp for the opposite case.
+
+**The Router row lost flows after every restart, on 4.4.7 too.** §13's fix
+kept a flow's ports on its record because `flow_stats` carries none. It
+carries no addresses either, on both versions, though a comment said it did.
+A router flow identified before the first LAN flow is re-checked against
+conntrack later, from an update, with a key of empty address fields; it
+missed, and the flow was shadowed for the rest of its life. The addresses are
+now kept on the record too. The protocol suite's own fake events had put
+addresses on every `flow_stats`, which real netifyd never does, and that is
+why it stayed green; the new `netify5` group sends what netifyd actually
+sends, and all five of its checks fail against the previous daemon.

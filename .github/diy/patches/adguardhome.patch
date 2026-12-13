@@ -9,3 +9,29 @@
  LUCI_PKGARCH:=all
  USERID:=adguardhome=853:adguardhome=853
 
+--- a/luci-app-adguardhome/htdocs/luci-static/resources/view/adguardhome/config.js
++++ b/luci-app-adguardhome/htdocs/luci-static/resources/view/adguardhome/config.js
+@@ -776,6 +776,11 @@ return view.extend({
+ 				E('div', { 'class': 'agh-head-row' }, [
+ 					E('span', { 'class': 'agh-head-item' }, [ E('span', {}, _('Service Status')), enableSwitch ]),
+ 					E('span', { 'class': 'agh-head-item' }, [ E('span', {}, _('Current Version')), versionField ])
++				]),
++				E('div', { 'class': 'agh-head-row' }, [
++					E('span', { 'class': 'agh-head-item' }, [ E('span', {}, 'WebUI'), E('a', { 'href': webuiUrl, 'target': '_blank', 'rel': 'noopener noreferrer' }, webuiUrl) ]),
++					E('span', { 'class': 'agh-head-item' }, [ E('span', {}, _('Default Username')), E('code', {}, 'root') ]),
++					E('span', { 'class': 'agh-head-item' }, [ E('span', {}, _('Default Password')), E('code', {}, 'root') ])
+ 				])
+ 			];
+ 			if (!coreExists) {
+
+--- a/luci-app-adguardhome/root/etc/adguardhome/adguardhome.yaml
++++ b/luci-app-adguardhome/root/etc/adguardhome/adguardhome.yaml
+@@ -13,7 +13,7 @@ http:
+   session_ttl: 30d
+ users:
+   - name: root
+-    password: 
++    password: $2y$10$nilgzc6D6PmQYdO4h1CZTu/IsBFGdd696d0yANIF42g45XMNHQWn6
+ auth_attempts: 5
+ block_auth_min: 15
+ http_proxy: ""

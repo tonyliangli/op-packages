@@ -153,15 +153,20 @@
   }
 
   function statusText(status) {
-    if (status.installing) return status.task_op === "upgrade" ? "更新中" : "安装中";
+    if (status.runtime_preparation && status.runtime_preparation.status === "preparing" && status.running) return "准备运行环境";
+    if (status.runtime_preparation && status.runtime_preparation.status === "failed") return "运行时准备失败，可重启重试";
+    if (status.installing) return status.task_op === "rollback_previous" ? "回退中" : status.task_op === "upgrade" ? "更新中" : "安装中";
     if (!status || !status.installed) return "未安装";
+    if (status.runtime_missing) return "固定运行时缺失";
     if (status.running) return "运行中";
     if (status.reachable) return "运行中（未托管）";
     return "已停止";
   }
 
   function statusDotClass(status) {
+    if (status && status.runtime_preparation && status.runtime_preparation.status === "failed") return "is-danger";
     if (status && status.installing) return "";
+    if (status && status.runtime_missing) return "is-danger";
     if (status && status.running) return "is-success";
     if (status && status.reachable) return "";
     return "is-danger";
@@ -663,6 +668,10 @@
     return state.updateCheck;
   }
 
+  function normalizeInstallChannel(value) {
+    return value === "latest" || value === "compat" ? value : "stable";
+  }
+
   function updateActionLabel(status) {
     var updateCheck = getUpdateCheck();
     if (updateCheck.checking) return "检测中…";
@@ -671,9 +680,8 @@
 
   function statusNoteText(status) {
     if (status && status.installing) {
-      return status.task_op === "upgrade"
-        ? "更新任务正在后台运行，可打开任务日志查看进度。"
-        : "安装任务正在后台运行，可打开任务日志查看进度。";
+      if (status.task_op === "rollback_previous") return "回退任务正在后台运行，可打开任务日志查看进度。";
+      return status.task_op === "upgrade" ? "更新任务正在后台运行，可打开任务日志查看进度。" : "安装任务正在后台运行，可打开任务日志查看进度。";
     }
     return "";
   }
@@ -693,6 +701,21 @@
       return "当前已是最新版：本地 " + updateCheck.localVersion + "，远程 " + updateCheck.remoteVersion;
     }
     return "";
+  }
+
+  function operationRecoveryHtml(status) {
+    var result = status && status.last_operation;
+    if (!result || Number(result.exit_code) === 0) return "";
+    if (result.operation === "upgrade" && result.outcome === "preserved") {
+      return '<div class="oclm-banner">更新失败，原版本及数据已保持或恢复，可以继续使用。</div>';
+    }
+    if (result.operation === "rollback_previous" && result.outcome === "preserved") {
+      return '<div class="oclm-banner">回退失败，回退前的程序和数据已恢复。请查看任务日志后再重试。</div>';
+    }
+    if (result.operation === "install") {
+      return '<div class="oclm-banner">推荐稳定版安装失败。<button class="oclm-button" type="button" data-retry-compat="1">使用兼容回退版重试</button></div>';
+    }
+    return '<div class="oclm-banner">上一次版本操作失败，请查看任务日志。</div>';
   }
 
   function copyIcon(className) {
@@ -920,13 +943,19 @@
 
   function render() {
     var status = state.status || {};
+    var runtimeInfo = status.runtime_info;
+    var runtimeAbi = runtimeInfo ? String(runtimeInfo.abi || "") + (runtimeInfo.libc && runtimeInfo.libc.version ? " " + runtimeInfo.libc.version : "") : "";
     var form = state.form || {};
     var formErrors = getFormErrors();
     var options = state.options || { base_dir_choices: [] };
     var security = getSecurityState();
     var allowedOrigins = Array.isArray(form.allowed_origins) ? form.allowed_origins : [];
-    var baseDirOptions = (options.base_dir_choices || []).map(function(path) {
-      return '<option value="' + escapeHtml(path) + '"></option>';
+    var baseDirPaths = options.base_dir_choices || [];
+    var baseDirValue = String(form.base_dir || "");
+    var customBaseDir = state.customBaseDir === true || (baseDirValue && baseDirPaths.indexOf(baseDirValue) < 0);
+    var baseDirOptions = baseDirPaths.map(function(path) {
+      var label = path === state.configuredBaseDir ? "当前目录 · " + path : path;
+      return '<option value="' + escapeAttr(path) + '"' + (!customBaseDir && path === baseDirValue ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
     }).join("");
     var origins = allowedOrigins.map(function(item, index) {
       return '' +
@@ -937,9 +966,9 @@
     }).join("");
 
     var updateCheck = getUpdateCheck();
-    var installLabel = status.installing ? (status.task_op === "upgrade" ? "更新中" : "安装中") : "立即安装";
+    var installLabel = status.installing ? (status.task_op === "rollback_previous" ? "回退中" : status.task_op === "upgrade" ? "更新中" : "安装中") : "立即安装";
     var installAcceleratedChecked = form.install_accelerated == null ? true : form.install_accelerated === true;
-    var installChannel = form.install_channel === "latest" ? "latest" : "stable";
+    var installChannel = normalizeInstallChannel(form.install_channel);
     var showInstallAction = !status.installed;
     var showUpdateAction = status.installed && !status.installing;
     var showServiceActions = status.installed && !status.installing;
@@ -986,7 +1015,10 @@
       '<div><div id="oclm-pid-row"' + ((status.running && status.pid) ? '' : ' class="oclm-hidden"') + '><div class="oclm-inline-row"><span class="oclm-tag">PID <strong id="oclm-pid">' + escapeHtml(status.pid || "") + '</strong></span></div></div></div>' +
       '<div><div class="oclm-meta-label">地址</div><div class="oclm-address-row"><span id="oclm-address-text" class="oclm-address-text">' + escapeHtml(maskedTokenUrl(status.token_url || status.base_url || "")) + '</span><button id="oclm-copy-token-url" class="oclm-icon-button' + ((status.token_url || status.base_url) ? '' : ' oclm-hidden') + '" type="button" data-copy-token-url="1" aria-label="复制地址">' + copyIcon("oclm-copy-icon") + '</button></div></div>' +
       '<div><div class="oclm-meta-label">目录</div><div id="oclm-status-base-dir">' + escapeHtml(status.base_dir || "-") + '</div></div>' +
-      '<div><div class="oclm-meta-label">版本</div><div class="oclm-version-tags"><a class="oclm-tag oclm-tag-link" href="https://github.com/openclaw/openclaw/releases" target="_blank" rel="noreferrer">OpenClaw <strong id="oclm-openclaw-version">' + escapeHtml(status.openclaw_version || "-") + '</strong></a><span class="oclm-tag">Node <strong id="oclm-node-version">' + escapeHtml(status.node_version || "-") + '</strong></span></div></div>' +
+      '<div><div class="oclm-meta-label">版本</div><div class="oclm-version-tags"><a class="oclm-tag oclm-tag-link" href="https://github.com/openclaw/openclaw/releases" target="_blank" rel="noreferrer">OpenClaw <strong id="oclm-openclaw-version">' + escapeHtml(status.openclaw_version || "-") + '</strong></a><span class="oclm-tag">Node <strong id="oclm-node-version">' + escapeHtml(status.node_version || "-") + '</strong></span>' +
+      '<span id="oclm-runtime-abi" class="oclm-tag' + (runtimeInfo ? '' : ' oclm-hidden') + '">' + escapeHtml(runtimeAbi) + '</span>' +
+      '<a id="oclm-runtime-source" class="oclm-tag oclm-tag-link" href="' + escapeAttr(config.runtimeUrl || '/cgi-bin/luci/admin/services/mise') + '" title="' + escapeAttr(runtimeInfo && runtimeInfo.instance || '') + '">mise 固定运行时</a>' +
+      '<span id="oclm-runtime-unknown" class="oclm-tag' + (!runtimeInfo && status.installed ? '' : ' oclm-hidden') + '">运行时需检查；可重启服务准备依赖</span></div></div>' +
       '<div></div>' +
       '</div>' +
       '<div id="oclm-status-actions" class="oclm-status-actions">' +
@@ -1001,7 +1033,7 @@
       '<button id="oclm-btn-stop" class="oclm-button oclm-button-service-stop' + (canStopService ? '' : ' oclm-hidden') + '" type="button" data-op="stop">停止服务</button>' +
       '<button id="oclm-btn-restart" class="oclm-button oclm-button-service-restart" type="button" data-op="restart">重启服务</button>' +
       '</div>' +
-      '<button id="oclm-cancel-install" class="oclm-button oclm-button-danger' + (status.installing ? '' : ' oclm-hidden') + '" type="button" data-op="cancel_install">停止安装</button>' +
+      '<button id="oclm-cancel-install" class="oclm-button oclm-button-danger' + (status.installing && status.task_op !== "rollback_previous" ? '' : ' oclm-hidden') + '" type="button" data-op="cancel_install">停止安装</button>' +
       '</div>' +
       '<div id="oclm-status-note" class="oclm-status-note' + (noteText ? '' : ' oclm-hidden') + '">' + escapeHtml(noteText) + '</div>' +
       '</section>' +
@@ -1024,7 +1056,11 @@
         ["loopback", "仅本机"],
         ["auto", "自动"]
       ])) +
-      fieldInput("数据目录", '<input class="oclm-control' + (formErrors.base_dir ? ' oclm-control-danger' : '') + '" type="text" id="oclm-base-dir" list="oclm-base-dir-options" value="' + escapeAttr(form.base_dir || "") + '" /><datalist id="oclm-base-dir-options">' + baseDirOptions + '</datalist>' +
+      fieldInput("数据目录", '<select class="oclm-control' + (formErrors.base_dir ? ' oclm-control-danger' : '') + '" id="oclm-base-dir" aria-label="数据目录">' +
+        '<option value="" disabled' + (!baseDirValue && !customBaseDir ? ' selected' : '') + '>请选择硬盘数据目录</option>' + baseDirOptions +
+        '<option value="__custom__"' + (customBaseDir ? ' selected' : '') + '>自定义目录…</option></select>' +
+        '<input class="oclm-control' + (customBaseDir ? '' : ' oclm-hidden') + '" type="text" id="oclm-base-dir-custom" aria-label="自定义数据目录" style="margin-top: 8px;" value="' + escapeAttr(baseDirValue) + '" placeholder="/mnt/硬盘目录/Configs/OpenClawMgr" />' +
+        '<div class="oclm-hint" style="margin-top: 8px;">可选择已挂载硬盘上的目录，也可自定义。更换目录不会自动搬移已有数据。</div>' +
         '<div id="oclm-base-dir-error" class="oclm-security-error' + (formErrors.base_dir ? '' : ' oclm-hidden') + '">' + escapeHtml(formErrors.base_dir || "") + '</div>') +
       '<div class="oclm-section-submit">' +
       '<button class="oclm-button oclm-button-primary" type="button" id="oclm-save-basic"' + (savingBasic ? ' disabled' : '') + '>' + (savingBasic ? '应用中…' : '保存并应用') + '</button>' +
@@ -1095,15 +1131,18 @@
 
       '<div class="' + (activeTab === "version" ? '' : 'oclm-hidden') + '">' +
       '<div class="oclm-section-heading"><h2>版本管理</h2><div class="oclm-hint">openclaw 官方正在快速迭代，最新版本可能不兼容旧版本配置导致无法启动。请<a class="oclm-inline-link" href="https://www.koolcenter.com/t/topic/19042" target="_blank" rel="noreferrer noopener">加入交流群</a>了解最新稳定版本号</div></div>' +
+      operationRecoveryHtml(status) +
       '<div class="oclm-form-grid">' +
       fieldInput("当前版本", '<div class="oclm-version-tags"><span class="oclm-tag">OpenClaw <strong>' + escapeHtml(status.openclaw_version || "-") + '</strong></span>' +
         (showUpdateAction ? '<button id="oclm-update-btn" class="oclm-button oclm-button-tag" type="button" data-update-action="1"' + (updateCheck.checking ? ' disabled' : '') + '>' + updateActionLabel(status) + '</button>' : '') +
+        '<button id="oclm-rollback-btn" class="oclm-button oclm-button-tag' + (showUpdateAction && status.rollback_available ? '' : ' oclm-hidden') + '" type="button" data-op="rollback_previous">回退到 ' + escapeHtml(status.rollback_version || "上一可用版本") + '</button>' +
         '</div>' +
         '<div class="oclm-status-note' + (versionNoteText() ? '' : ' oclm-hidden') + '">' + escapeHtml(versionNoteText()) + '</div>') +
       fieldInput("安装版本", selectHtml("oclm-install-channel", installChannel, [
-        ["stable", "openclaw@2026.3.28(稳定版)"],
-        ["latest", "openclaw@latest(最新版)"]
-      ])) +
+        ["stable", "openclaw@2026.10.34（推荐稳定版）"],
+        ["compat", "openclaw@2026.3.28（兼容回退版）"],
+        ["latest", "openclaw@latest（尝鲜版）"]
+      ]) + '<div class="oclm-hint">兼容回退版仅用于故障恢复，可能缺少较新的安全更新；已有可用旧版本时优先使用上方本地回退。</div>') +
       '<div class="oclm-section-submit oclm-section-submit-right">' +
       '<button class="oclm-button oclm-button-primary" type="button" id="oclm-version-install" data-version-install-action="1"' + (status.installing ? ' disabled' : '') + '>' + installLabel + '</button>' +
       '</div>' +
@@ -1186,10 +1225,28 @@
     if (openclawVerEl) openclawVerEl.textContent = String(status.openclaw_version || "-");
     var nodeVerEl = byId("oclm-node-version");
     if (nodeVerEl) nodeVerEl.textContent = String(status.node_version || "-");
+    var runtimeInfo = status.runtime_info;
+    var abiEl = byId("oclm-runtime-abi");
+    var sourceEl = byId("oclm-runtime-source");
+    var unknownEl = byId("oclm-runtime-unknown");
+    if (abiEl) {
+      abiEl.classList.toggle("oclm-hidden", !runtimeInfo);
+      abiEl.textContent = runtimeInfo ? String(runtimeInfo.abi || "") + (runtimeInfo.libc && runtimeInfo.libc.version ? " " + runtimeInfo.libc.version : "") : "";
+    }
+    if (sourceEl) {
+      sourceEl.classList.remove("oclm-hidden");
+      sourceEl.title = String(runtimeInfo && runtimeInfo.instance || "");
+    }
+    if (unknownEl) {
+      var preparation = status.runtime_preparation;
+      unknownEl.classList.toggle("oclm-hidden", !!runtimeInfo && !(preparation && preparation.status === "failed") || !status.installed);
+      unknownEl.textContent = preparation && preparation.error ? String(preparation.error) : "运行时需检查；可重启服务准备依赖";
+    }
 
     var installInline = byId("oclm-install-inline");
     var installBtn = byId("oclm-install-btn");
     var updateBtn = byId("oclm-update-btn");
+    var rollbackBtn = byId("oclm-rollback-btn");
     var cancelInstallBtn = byId("oclm-cancel-install");
     var openConsoleBtn = byId("oclm-open-console");
     var noteEl = byId("oclm-status-note");
@@ -1202,7 +1259,7 @@
       else installInline.classList.add("oclm-hidden");
     }
     if (installBtn) {
-      installBtn.textContent = status.installing ? (status.task_op === "upgrade" ? "更新中" : "安装中") : "立即安装";
+      installBtn.textContent = status.installing ? (status.task_op === "rollback_previous" ? "回退中" : status.task_op === "upgrade" ? "更新中" : "安装中") : "立即安装";
       installBtn.disabled = !!status.installing;
     }
     if (updateBtn) {
@@ -1211,8 +1268,13 @@
       if (showUpdateAction) updateBtn.classList.remove("oclm-hidden");
       else updateBtn.classList.add("oclm-hidden");
     }
+    if (rollbackBtn) {
+      rollbackBtn.textContent = "回退到 " + String(status.rollback_version || "上一可用版本");
+      if (showUpdateAction && status.rollback_available) rollbackBtn.classList.remove("oclm-hidden");
+      else rollbackBtn.classList.add("oclm-hidden");
+    }
     if (cancelInstallBtn) {
-      if (status.installing) cancelInstallBtn.classList.remove("oclm-hidden");
+      if (status.installing && status.task_op !== "rollback_previous") cancelInstallBtn.classList.remove("oclm-hidden");
       else cancelInstallBtn.classList.add("oclm-hidden");
     }
     if (openConsoleBtn) {
@@ -1298,6 +1360,12 @@
       '</svg>';
   }
 
+  function baseDirFromDom() {
+    var selected = root.getElementById("oclm-base-dir");
+    var custom = root.getElementById("oclm-base-dir-custom");
+    return selected && selected.value === "__custom__" ? (custom ? custom.value : "") : (selected ? selected.value : "");
+  }
+
   function syncDraftFromDom() {
     if (!state.form) {
       state.form = {};
@@ -1314,13 +1382,13 @@
     if (bindEl) state.form.bind = bindEl.value;
 
     var baseDirEl = getEl("oclm-base-dir");
-    if (baseDirEl) state.form.base_dir = baseDirEl.value;
+    if (baseDirEl) state.form.base_dir = baseDirFromDom();
 
     var installAccelEl = getEl("oclm-install-accelerated");
     if (installAccelEl) state.form.install_accelerated = !!installAccelEl.checked;
 
     var installChannelEl = getEl("oclm-install-channel");
-    if (installChannelEl) state.form.install_channel = installChannelEl.value === "latest" ? "latest" : "stable";
+    if (installChannelEl) state.form.install_channel = normalizeInstallChannel(installChannelEl.value);
 
     var agentEl = getEl("oclm-agent");
     if (agentEl) state.form.default_agent = agentEl.value;
@@ -1367,11 +1435,24 @@
         if (op === "uninstall_openclaw" && !window.confirm("卸载 OpenClaw 运行时但保留 Node.js，确认继续？")) return;
         if (op === "uninstall" && !window.confirm("卸载将删除运行时，但保留数据目录。确认继续？")) return;
         if (op === "purge" && !window.confirm("彻底清理会删除运行时和数据目录。确认继续？")) return;
+        if (op === "rollback_previous" && !window.confirm("将同时恢复 OpenClaw " + String((state.status && state.status.rollback_version) || "上一可用版本") + " 及其升级前数据。当前版本产生的数据会单独归档，但不会自动合并到旧版本。确认继续？")) return;
+        if (op === "rollback_previous" && state.status) {
+          state.status.installing = true;
+          state.status.task_running = true;
+          state.status.task_op = op;
+          render();
+        }
         postForm(config.opUrl, { op: op }).then(function(rv) {
           if (!rv || !rv.ok) {
             if (rv && rv.busy && rv.running_task_id) {
               showTaskLog(rv.running_task_id);
               return;
+            }
+            if (op === "rollback_previous" && state.status) {
+              state.status.installing = false;
+              state.status.task_running = false;
+              state.status.task_op = "";
+              render();
             }
             openNoticeDialog((rv && rv.error) || "操作失败");
             return;
@@ -1401,7 +1482,7 @@
     Array.prototype.forEach.call(root.querySelectorAll("[data-install-action]"), function(el) {
       el.onclick = function() {
         var accelerated = !!(root.getElementById("oclm-install-accelerated") && root.getElementById("oclm-install-accelerated").checked);
-        var installChannel = (root.getElementById("oclm-install-channel") && root.getElementById("oclm-install-channel").value === "latest") ? "latest" : ((state.form && state.form.install_channel === "latest") ? "latest" : "stable");
+        var installChannel = normalizeInstallChannel(root.getElementById("oclm-install-channel") ? root.getElementById("oclm-install-channel").value : (state.form && state.form.install_channel));
         var baseDirEl = root.getElementById("oclm-base-dir");
         var baseDir = baseDirEl && baseDirEl.value ? baseDirEl.value.trim() : "";
         if (!baseDir) {
@@ -1453,7 +1534,7 @@
     Array.prototype.forEach.call(root.querySelectorAll("[data-version-install-action]"), function(el) {
       el.onclick = function() {
         var accelerated = !!(root.getElementById("oclm-install-accelerated") && root.getElementById("oclm-install-accelerated").checked);
-        var installChannel = (root.getElementById("oclm-install-channel") && root.getElementById("oclm-install-channel").value === "latest") ? "latest" : "stable";
+        var installChannel = normalizeInstallChannel(root.getElementById("oclm-install-channel") && root.getElementById("oclm-install-channel").value);
         var baseDirEl = root.getElementById("oclm-base-dir");
         var baseDir = baseDirEl && baseDirEl.value ? baseDirEl.value.trim() : "";
         var op = (state.status && state.status.installed) ? "upgrade" : "install";
@@ -1506,6 +1587,15 @@
           render();
           openNoticeDialog("启动安装失败");
         });
+      };
+    });
+
+    Array.prototype.forEach.call(root.querySelectorAll("[data-retry-compat]"), function(el) {
+      el.onclick = function() {
+        state.form.install_channel = "compat";
+        render();
+        var retry = root.getElementById("oclm-version-install");
+        if (retry) retry.click();
       };
     });
 
@@ -1569,7 +1659,7 @@
     var installChannel = root.getElementById("oclm-install-channel");
     if (installChannel) {
       installChannel.onchange = function() {
-        state.form.install_channel = installChannel.value === "latest" ? "latest" : "stable";
+        state.form.install_channel = normalizeInstallChannel(installChannel.value);
       };
     }
 
@@ -1723,7 +1813,19 @@
     var saveBasic = root.getElementById("oclm-save-basic");
     var baseDirInput = root.getElementById("oclm-base-dir");
     if (baseDirInput) {
-      baseDirInput.oninput = function() {
+      baseDirInput.onchange = function() {
+        syncDraftFromDom();
+        state.customBaseDir = baseDirInput.value === "__custom__";
+        if (!state.customBaseDir) state.form.base_dir = baseDirInput.value;
+        getFormErrors().base_dir = "";
+        render();
+        if (state.customBaseDir) root.getElementById("oclm-base-dir-custom").focus();
+      };
+    }
+    var baseDirCustomInput = root.getElementById("oclm-base-dir-custom");
+    if (baseDirCustomInput) {
+      baseDirCustomInput.oninput = function() {
+        state.form.base_dir = baseDirCustomInput.value;
         var formErrors = getFormErrors();
         if (formErrors.base_dir) {
           formErrors.base_dir = "";
@@ -1734,7 +1836,7 @@
     if (saveBasic) {
       saveBasic.onclick = function() {
         var formErrors = getFormErrors();
-        var baseDirValue = root.getElementById("oclm-base-dir").value;
+        var baseDirValue = baseDirFromDom();
         if (!String(baseDirValue || "").replace(/^\s+|\s+$/g, "")) {
           formErrors.base_dir = "数据目录不能为空";
           render();
@@ -1845,6 +1947,7 @@
 
   function refreshStatus(done) {
     request(config.statusUrl).then(function(data) {
+      var previousStatus = state.status;
       state.status = data || {};
       var updateCheck = getUpdateCheck();
       if (state.status && state.status.openclaw_version) {
@@ -1872,7 +1975,15 @@
         showTaskLog("openclawmgr");
       }
       state.lastTaskRunning = !!(state.status && state.status.task_running);
-      updateStatusDom(state.status);
+      var previousOperation = previousStatus && previousStatus.last_operation;
+      var currentOperation = state.status && state.status.last_operation;
+      var versionStructureChanged = !previousStatus ||
+        !!previousStatus.installed !== !!state.status.installed ||
+        !!previousStatus.rollback_available !== !!state.status.rollback_available ||
+        String(previousStatus.rollback_version || "") !== String(state.status.rollback_version || "") ||
+        String(previousOperation && previousOperation.timestamp || "") !== String(currentOperation && currentOperation.timestamp || "");
+      if (versionStructureChanged) render();
+      else updateStatusDom(state.status);
       ensureInstallWatch();
       if (typeof done === "function") {
         done();
@@ -1892,8 +2003,10 @@
       if (!data || !data.ok) {
         return;
       }
-      var currentInstallChannel = state.form && state.form.install_channel === "latest" ? "latest" : "stable";
+      var currentInstallChannel = normalizeInstallChannel(state.form && state.form.install_channel);
       state.form = data.config || {};
+      state.configuredBaseDir = String(state.form.base_dir || "");
+      state.customBaseDir = false;
       state.form.install_channel = currentInstallChannel;
       state.form.default_model = resolveModelValue(state.form);
       state.options = data.options || {};

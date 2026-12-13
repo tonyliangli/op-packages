@@ -1,0 +1,1156 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Project-Id-Version: luci-app-adblock\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "-- default --"
+msgstr "-- 默认 --"
+
+msgid "10 minutes"
+msgstr "10 分钟"
+
+msgid "114DNS (114.114.114.114)"
+msgstr "114 公共 DNS (114.114.114.114)"
+
+msgid "114DNS (family)"
+msgstr "114 家庭 DNS（拦截不良信息）"
+
+msgid "114DNS (safe)"
+msgstr "114 安全 DNS（拦截钓鱼木马）"
+
+msgid "15 minutes"
+msgstr "15 分钟"
+
+msgid "30 minutes"
+msgstr "30 分钟"
+
+msgid "5 minutes"
+msgstr "5 分钟"
+
+msgid "60 minutes"
+msgstr "60 分钟"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Action: boot"
+msgstr "开机启动"
+
+msgid "Action: dump"
+msgstr "抓包采集"
+
+msgid "Action: mail"
+msgstr "邮件通知"
+
+msgid "Action: nftreload"
+msgstr "重载防火墙"
+
+msgid "Action: reload"
+msgstr "重载更新"
+
+msgid "Action: report"
+msgstr "统计报告"
+
+msgid "Action: restart"
+msgstr "重启服务"
+
+msgid "Action: resume"
+msgstr "恢复拦截"
+
+msgid "Action: search"
+msgstr "域名查询"
+
+msgid "Action: start"
+msgstr "启动服务"
+
+msgid "Action: stop"
+msgstr "停止服务"
+
+msgid "Action: suspend"
+msgstr "暂停拦截"
+
+msgid "Active Feeds"
+msgstr "活动源"
+
+msgid "Active entries: %d"
+msgstr "当前有效条目：%d"
+
+msgid "AdGuard (default)"
+msgstr "AdGuard（默认）"
+
+msgid "AdGuard (family)"
+msgstr "AdGuard（家庭保护）"
+
+msgid "AdGuard (unfiltered)"
+msgstr "AdGuard（无过滤直通）"
+
+msgid "Adblock"
+msgstr "广告屏蔽"
+
+msgid "Adblock Test"
+msgstr "Adblock 测试"
+
+msgid "Adblock is currently disabled; enable it in Overview and click Save & Apply"
+msgstr "广告屏蔽当前处于禁用状态，请在基本设置中勾选“启用”并点击保存并应用"
+
+msgid "Add Allowlist Domain"
+msgstr "添加白名单域名"
+
+msgid "Add Blocklist Domain"
+msgstr "添加黑名单域名"
+
+msgid "Add Rule Source"
+msgstr "添加规则源"
+
+msgid "Add this (sub-)domain to your local allowlist."
+msgstr "将此（子）域名添加到本地白名单。"
+
+msgid "Add this (sub-)domain to your local blocklist."
+msgstr "将此（子）域名添加到本地黑名单。"
+
+msgid "Additional Settings"
+msgstr "系统与下载"
+
+msgid "Additional trigger delay in seconds before adblock processing begins."
+msgstr "事件触发启动前的延时（秒）。"
+
+msgid "Advanced DNS Settings"
+msgstr "高级设置 - DNS"
+
+msgid "Advanced E-Mail Settings"
+msgstr "高级设置 - 邮箱"
+
+msgid "Advanced Report Settings"
+msgstr "高级设置 - 统计报告"
+
+msgid "AliDNS (223.5.5.5)"
+msgstr "阿里公共 DNS (223.5.5.5)"
+
+msgid "AliDNS IPv6"
+msgstr "阿里公共 DNS IPv6"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Allowed"
+msgstr "已允许"
+
+msgid "Allowlist modifications have been saved, reload adblock that changes take effect."
+msgstr "允许列表修改已保存，重新加载 adblock 模块让更改生效。"
+
+msgid "Allowlist saved and adblock is reloading changes automatically."
+msgstr "域名白名单已保存，正在后台自动重载生效。"
+
+msgid "Allowlist saved and rules reload started."
+msgstr "域名已加入白名单，正在后台重新加载规则。"
+
+msgid "Allowlist-only (Jail) mode is active with an empty allowlist; blocking all DNS queries"
+msgstr "已启用白名单独占（隔离）模式但白名单为空，将拦截所有 DNS 查询"
+
+msgid "Allowlist..."
+msgstr "白名单…"
+
+msgid "Allows temporary access to an unfiltered external DNS resolver, bypassing local adblock."
+msgstr "允许临时访问直通的外部 DNS，绕过本地 adblock。"
+
+msgid "Always allow these domains (one domain per line, '#' comments supported; pasted URLs or AdGuard rules are normalized automatically)."
+msgstr "始终放行以下域名（每行一个域名，支持 # 注释；直接粘贴 URL、Hosts 或 AdGuard 规则时会自动提取规范化域名）。"
+
+msgid "Always block these IP addresses or CIDR subnets via nftables when adblock is enabled (supports IPv4 & IPv6, one entry per line, '#' comments supported)."
+msgstr "启用广告屏蔽时通过 nftables 始终拦截以下 IP 地址或 CIDR 网段（支持 IPv4 与 IPv6，每行一条，支持 # 注释）。"
+
+msgid "Always block these domains and their subdomains (one domain per line, '#' comments supported; pasted URLs or AdGuard rules are normalized automatically)."
+msgstr "始终拦截以下域名及其子域名（每行一个域名，支持 # 注释；直接粘贴 URL、Hosts 或 AdGuard 规则时会自动提取规范化域名）。"
+
+msgid "Answer"
+msgstr "回答"
+
+msgid "Automatically fetch and update subscribed blocklist rules on schedule when enabled."
+msgstr "在插件启用状态下，每天按指定时间自动拉取并更新订阅的去广告规则库。"
+
+msgid "Automatically stripped %s malformed rule line(s) before loading into SmartDNS"
+msgstr "写入 SmartDNS 前已自动剔除 %s 行格式异常的规则"
+
+msgid "Automatically stripped %s malformed rule line(s) before loading into dnsmasq"
+msgstr "写入 dnsmasq 前已自动剔除 %s 行格式异常的规则"
+
+msgid "Backup"
+msgstr "备份"
+
+msgid "Backup Directory"
+msgstr "备份目录"
+
+msgid "Baidu DNS (180.76.76.76)"
+msgstr "百度公共 DNS (180.76.76.76)"
+
+msgid "Base Directory"
+msgstr "工作目录"
+
+msgid "Base working directory during adblock processing."
+msgstr "adblock 运行时的临时工作目录。"
+
+msgid "Block CNshort APP and Website"
+msgstr "拦截短视频 APP 和网站"
+
+msgid "Block IP List"
+msgstr "IP 黑名单"
+
+msgid "Block Rate"
+msgstr "拦截率"
+
+msgid "Block mainstream domestic short-video & micro-drama platforms (Douyin, Kuaishou, Hongguo, WeChat Channels, Xigua, Haokan, Weishi, Pipixia, Hema, etc.)."
+msgstr "屏蔽国内主流短视频与微短剧平台（抖音、快手、红果短剧、微信视频号、西瓜、好看视频、微视、皮皮虾、河马剧场等）。"
+
+msgid "Blocked"
+msgstr "已拦截"
+
+msgid "Blocklist Search"
+msgstr "搜索拦截列表"
+
+msgid "Blocklist Search..."
+msgstr "搜索拦截列表..."
+
+msgid "Blocklist Sources"
+msgstr "广告过滤规则源"
+
+msgid "Blocklist loaded successfully: %s blocked domains active (%s)"
+msgstr "拦截规则加载完成，当前生效 %s 个拦截域名（%s）"
+
+msgid "Blocklist modifications have been saved, reload adblock that changes take effect."
+msgstr "黑名单修改已保存，重新加载 adblock 模块让更改生效。"
+
+msgid "Blocklist saved and adblock is reloading changes automatically."
+msgstr "域名黑名单已保存，正在后台自动重载生效。"
+
+msgid "Blocklist saved and rules reload started."
+msgstr "域名已加入黑名单，正在后台重新加载规则。"
+
+msgid "Blocklist..."
+msgstr "黑名单…"
+
+msgid "CPU Cores"
+msgstr "CPU 核心数"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Candidate blocklist failed dnsmasq --test syntax validation; rejected broken ruleset to protect DNS"
+msgstr "候选拦截列表未通过 dnsmasq --test 语法预检，已拒绝加载异常规则集以保护网络解析"
+
+msgid "Candidate blocklist failed unbound-checkconf syntax validation; rejected broken ruleset"
+msgstr "候选拦截列表未通过 unbound-checkconf 语法预检，已拒绝加载异常规则集"
+
+msgid "Changes on this tab needs an adblock service restart to take effect."
+msgstr "修改此标签页的选项后，请点击“保存并应用”使其生效。"
+
+msgid "Clear filter"
+msgstr "清除筛选"
+
+msgid "Client"
+msgstr "客户端"
+
+msgid "Cloudflare (malware)"
+msgstr "Cloudflare（恶意软件拦截）"
+
+msgid "Cloudflare (malware+family)"
+msgstr "Cloudflare（恶意软件+家庭保护）"
+
+msgid "Cloudflare (unfiltered)"
+msgstr "Cloudflare（无过滤直通）"
+
+msgid "Configuration of the adblock package to block ad/abuse domains by using DNS. For further information please check the %s."
+msgstr "支持 Host / DNSMASQ / Domain / AdGuard / Adblock Plus 规则自动识别与 DNS 级广告拦截。更多说明请参阅 %s。"
+
+msgid "Copied!"
+msgstr "已复制！"
+
+msgid "Copy Logs"
+msgstr "复制日志"
+
+msgid "Custom Feed Editor"
+msgstr "自定义规则源"
+
+msgid "DNS Backend"
+msgstr "DNS 后端"
+
+msgid "DNS Bridge"
+msgstr "零中断网桥"
+
+msgid "DNS Directory"
+msgstr "DNS 目录"
+
+msgid "DNS Instance"
+msgstr "DNS 实例"
+
+msgid "DNS Lookup Domain"
+msgstr "DNS 查询域名"
+
+msgid "DNS Report"
+msgstr "DNS 统计报告"
+
+msgid "DNS Report is currently disabled. Enable DNS Report in Overview > General Settings and click Save & Apply to view statistics."
+msgstr "当前未启用「DNS 统计报告」，请在「概览」的常规设置中勾选「DNS 统计报告」并点击「保存并应用」。"
+
+msgid "DNS Restart Timeout"
+msgstr "DNS 重新启动超时"
+
+msgid "DNS backend failed to start with active blocklist; automatically rolled back to empty ruleset to preserve network connectivity"
+msgstr "DNS 后端加载拦截列表后启动异常，已自动清空回滚以保障全网正常解析"
+
+msgid "DNS backend not found; please specify DNS Backend manually in Advanced Settings"
+msgstr "未检测到可用的 DNS 后端，请在高级设置中手动指定“DNS 后端”"
+
+msgid "DNS backend restart in allowlist-only (Jail) mode failed"
+msgstr "在白名单独占（隔离）模式下重启 DNS 后端失败"
+
+msgid "DNS backend restart with adblock blocklist failed"
+msgstr "加载拦截列表后重启 DNS 后端失败"
+
+msgid "DNS config — backend: %s, instance: %s, user: %s, DNS dir: %s, backup dir: %s, output dir: %s"
+msgstr "DNS 参数 — 后端：%s，实例：%s，用户：%s，配置目录：%s，备份目录：%s，输出目录：%s"
+
+msgid "DNS healthcheck — backend: %s, probe: %s, restart rc: %s, retries: %s/%ss, final rc: %s"
+msgstr "DNS 自检 — 后端：%s，探测域名：%s，重启返回码：%s，探测耗时：%s/%s 秒，结果码：%s"
+
+msgid "DNSPod (119.29.29.29)"
+msgstr "腾讯 DNSPod (119.29.29.29)"
+
+msgid "DNSPod IPv6"
+msgstr "腾讯 DNSPod IPv6"
+
+msgid "Date"
+msgstr "日期"
+
+msgid "Debug Logging"
+msgstr "调试日志"
+
+msgid "Devices with listed MAC addresses will always use the configured filtered DNS server."
+msgstr "MAC 地址为所列值的设备会始终使用配置的过滤 DNS 服务器。"
+
+msgid "Devices with listed MAC addresses will always use the configured unfiltered DNS server."
+msgstr "MAC 地址为所列值的设备会始终使用配置的直通的 DNS 服务器。"
+
+msgid "Disabled"
+msgstr "未运行"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Domain Lookup"
+msgstr "域名查询"
+
+msgid "Domain to check for a successful DNS backend restart."
+msgstr "用于检查 DNS 后端是否重启成功的域名。"
+
+msgid "Don't check SSL server certificates during download."
+msgstr "下载期间不检查 SSL 服务器证书。"
+
+msgid "Download Insecure"
+msgstr "允许非安全下载"
+
+msgid "Download Parameters"
+msgstr "下载参数"
+
+msgid "Download Retries"
+msgstr "下载重试"
+
+msgid "Download Utility"
+msgstr "下载工具"
+
+msgid "Downloader config — auto-detected: %s, command: %s, params: %s"
+msgstr "下载器参数 — 自动检测：%s，程序：%s，参数：%s"
+
+msgid "E-Mail Notification"
+msgstr "邮件通知"
+
+msgid "E-Mail Profile"
+msgstr "邮箱配置文件"
+
+msgid "E-Mail Receiver Address"
+msgstr "电子邮件收件人地址"
+
+msgid "E-Mail Sender Address"
+msgstr "电子邮件发件人地址"
+
+msgid "E-Mail Topic"
+msgstr "电子邮件主题"
+
+msgid "ETag check — source: %s, mode: %s, HTTP status: %s, rc: %s"
+msgstr "ETag 缓存检查 — 规则源：%s，模式：%s，HTTP 状态：%s，返回码：%s"
+
+msgid "Edit Allowlist"
+msgstr "域名白名单"
+
+msgid "Edit Blocklist"
+msgstr "域名黑名单"
+
+msgid "Empty field not allowed"
+msgstr "不允许空的字段"
+
+msgid "Empty the DNS cache before adblock processing starts to reduce the memory consumption."
+msgstr "在 adblock 启动前清空 DNS 缓存，以降低内存占用。"
+
+msgid "Enable DNS Bridge"
+msgstr "启用 DNS 桥接"
+
+msgid "Enable Filtered DNS Routing"
+msgstr "开启过滤 DNS 路由"
+
+msgid "Enable Remote DNS Routing"
+msgstr "开启远程 DNS 路由"
+
+msgid "Enable SafeSearch"
+msgstr "安全搜索"
+
+msgid "Enable Unfiltered DNS Routing"
+msgstr "开启直通的 DNS 路由"
+
+msgid "Enable a GeoIP map that shows the geographical location of the blocked domains."
+msgstr "启用 GeoIP 地图显示被拦截域名的地理位置。"
+
+msgid "Enable automatic update rules"
+msgstr "启用规则自动更新"
+
+msgid "Enable the adblock service."
+msgstr "开启基于 DNS 的广告、追踪及恶意域名过滤服务。"
+
+msgid "Enable verbose debug logging in case of any processing errors."
+msgstr "开启后输出内部各阶段详细调试参数，便于排查异常。"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Enables a temporary DNS bridge to an external DNS resolver during local DNS restarts."
+msgstr "在本地 DNS 重启期间，临时桥接到外部 DNS 以避免解析中断。"
+
+msgid "Enforcing SafeSearch for google, bing, brave, duckduckgo, yandex, youtube and pixabay."
+msgstr "强制为 Google、Bing、Brave、DuckDuckGo、Yandex、YouTube 等开启安全搜索，过滤不良内容。"
+
+msgid "Entire interfaces or VLANs will be routed to the filtered DNS server."
+msgstr "全部接口或 VLAN 会被路由到过滤 DNS 服务器。"
+
+msgid "Entire interfaces or VLANs will be routed to the unfiltered DNS server."
+msgstr "全部接口或 VLAN 会被路由到直通的 DNS 服务器。"
+
+msgid "Error"
+msgstr "运行异常"
+
+msgid "External DNS Bridge (Zero‑Downtime during DNS Restarts)"
+msgstr "外部 DNS 桥接（本地 DNS 重启期间实现零断网）"
+
+msgid "External DNS bridge loaded: %s"
+msgstr "外部 DNS 桥接规则已加载：%s"
+
+msgid "External DNS bridge removed"
+msgstr "外部 DNS 桥接规则已移除"
+
+msgid "External Filtered DNS Policy (MAC-/Interface‑based DNS bypass)"
+msgstr "外部过滤 DNS 策略（基于 MAC/接口的 DNS 绕过）"
+
+msgid "External IPv4 DNS resolver applied to MACs and interfaces using the filtered DNS policy."
+msgstr "应用于过滤型 DNS 策略目标 MAC 与接口的外部 IPv4 DNS 服务器。"
+
+msgid "External IPv4 DNS resolver applied to MACs and interfaces using the unfiltered DNS policy."
+msgstr "应用于直通 DNS 策略目标 MAC 与接口的外部 IPv4 DNS 服务器。"
+
+msgid "External IPv4 DNS resolver applied to MACs using the unfiltered remote DNS policy."
+msgstr "应用于远程临时直通 DNS 策略目标 MAC 的外部 IPv4 DNS 服务器。"
+
+msgid "External IPv4 DNS resolver used during bridging."
+msgstr "桥接时使用的外部 IPv4 DNS 解析器。"
+
+msgid "External IPv6 DNS resolver applied to MACs and interfaces using the filtered DNS policy."
+msgstr "应用于过滤型 DNS 策略目标 MAC 与接口的外部 IPv6 DNS 服务器。"
+
+msgid "External IPv6 DNS resolver applied to MACs and interfaces using the unfiltered DNS policy."
+msgstr "应用于直通 DNS 策略目标 MAC 与接口的外部 IPv6 DNS 服务器。"
+
+msgid "External IPv6 DNS resolver applied to MACs using the unfiltered remote DNS policy."
+msgstr "应用于远程临时直通 DNS 策略目标 MAC 的外部 IPv6 DNS 服务器。"
+
+msgid "External IPv6 DNS resolver used during bridging."
+msgstr "桥接时使用的外部 IPv6 DNS 解析器。"
+
+msgid "External Remote DNS Policy (temporary MAC‑based remote DNS bypass)"
+msgstr "外部远程 DNS 策略（基于 MAC 的临时 DNS 绕过）"
+
+msgid "External Unfiltered DNS Policy (MAC-/Interface‑based DNS bypass)"
+msgstr "外部直通 DNS 策略（基于 MAC/接口的 DNS 绕过）"
+
+msgid "Failed to download rule source \"%s\" (exit code: %s, URL: %s)"
+msgstr "规则源“%s”下载失败（返回码：%s，地址：%s）"
+
+msgid "Failed to generate adblock report!"
+msgstr "adblock 统计报告生成失败！"
+
+msgid "Failed to load external DNS bridge: %s"
+msgstr "加载外部 DNS 桥接规则失败：%s"
+
+msgid "Failed to load firewall nftables rules"
+msgstr "加载广告屏蔽防火墙（nftables）规则失败"
+
+msgid "Failed to parse or prepare rule source \"%s\" (exit code: %s)"
+msgstr "规则源“%s”解析预处理失败（返回码：%s）"
+
+msgid "Failed to remove external DNS bridge"
+msgstr "移除外部 DNS 桥接规则失败"
+
+msgid "Failed to remove firewall nftables rules"
+msgstr "移除广告屏蔽防火墙（nftables）规则失败"
+
+msgid "Failed to send notification email to \"%s\" (exit code: %s)"
+msgstr "发送通知邮件至“%s”失败（返回码：%s）"
+
+msgid "Failed to validate or load firewall nftables rules; skipped firewall rules without interrupting DNS"
+msgstr "防火墙（nftables）规则校验或加载失败，已自动跳过且不影响 DNS 拦截"
+
+msgid "Feed Name"
+msgstr "源名称"
+
+msgid "Filter Options..."
+msgstr "筛选选项..."
+
+msgid "Filter by domain, client or status..."
+msgstr "按域名、客户端或状态过滤..."
+
+msgid "Filter criteria like date, domain or client (optional)"
+msgstr "过滤条件，例如日期，域名或客户端（可选）"
+
+msgid "Filter logs..."
+msgstr "筛选日志关键字..."
+
+msgid "Filtered DNS"
+msgstr "过滤型 DNS"
+
+msgid "Firewall LAN Devices/VLANs that should be forced locally."
+msgstr "用防火墙保护应被强制本地连接的 LAN 设备/VLAN。"
+
+msgid "Firewall Settings"
+msgstr "防火墙设置"
+
+msgid "Firewall nftables rules loaded"
+msgstr "广告屏蔽防火墙（nftables）规则已加载"
+
+msgid "Firewall nftables rules removed"
+msgstr "广告屏蔽防火墙（nftables）规则已移除"
+
+msgid "Firewall ports that should be forced locally."
+msgstr "本地应强制使用的防火墙端口。"
+
+msgid "Flush DNS Cache"
+msgstr "清空 DNS 缓存"
+
+msgid "Force Local DNS"
+msgstr "强制本地 DNS"
+
+msgid "Forced Devices/VLANs"
+msgstr "强制的设备/VLAN"
+
+msgid "Forced Ports"
+msgstr "强制端口"
+
+msgid "Gather DNS query statistics via tcpdump and display the DNS Report tab."
+msgstr "通过 tcpdump 采集 DNS 查询流量，并在顶部导航栏显示「DNS 统计报告」标签页。"
+
+msgid "General Settings"
+msgstr "基本设置"
+
+msgid "GeoIP Map"
+msgstr "GeoIP 地图"
+
+msgid "High Priority"
+msgstr "高优先级"
+
+msgid "Highest Priority"
+msgstr "最高优先级"
+
+msgid "IP blocklist modifications have been saved."
+msgstr "IP 黑名单修改已保存。"
+
+msgid "IP blocklist saved and firewall rules updated."
+msgstr "IP 黑名单已保存并实时更新防火墙拦截规则。"
+
+msgid "IPv4 DNS Resolver"
+msgstr "IPv4 DNS 解析器"
+
+msgid "IPv4 Remote DNS Resolver"
+msgstr "IPv4 远程 DNS 解析器"
+
+msgid "IPv6 DNS Resolver"
+msgstr "IPv6 DNS 解析器"
+
+msgid "IPv6 Remote DNS Resolver"
+msgstr "IPv6 远程 DNS 解析器"
+
+msgid "Interface"
+msgstr "接口"
+
+msgid "Interface DNS Filter Targets"
+msgstr "DNS 过滤器目标接口"
+
+msgid "Invalid IP or CIDR on line %d: %s"
+msgstr "第 %d 行存在无效的 IP 地址或 CIDR 网段：%s"
+
+msgid "Invalid characters in the tcpdump filter expression!"
+msgstr "tcpdump 筛选器表达式中有无效字符！"
+
+msgid "Invalid domain on line %d: %s"
+msgstr "第 %d 行域名格式无效：%s"
+
+msgid "Invalid input, please submit a single valid (sub-)domain."
+msgstr "无效输入，请提交单个有效（子）域名。"
+
+msgid "Jail Mode"
+msgstr "隔离模式"
+
+msgid "Last Update Checked"
+msgstr "上一次规则更新"
+
+msgid "Latest DNS Requests"
+msgstr "最新的 DNS 请求"
+
+msgid "Least Priority"
+msgstr "最低优先级"
+
+msgid "Less Priority"
+msgstr "较低优先级"
+
+msgid "Limit SafeSearch"
+msgstr "限定安全搜索"
+
+msgid "Limit SafeSearch to certain providers."
+msgstr "限定特定搜索引擎使用安全搜索。"
+
+msgid "Limit the cpu cores used by adblock to save RAM, autodetected by default."
+msgstr "限制 adblock 所用的 cpu 核心数来节省内存，默认自动检测。"
+
+msgid "List of available network devices used by tcpdump."
+msgstr "tcpdump 使用的可用网络设备列表。"
+
+msgid "List of available network interfaces to trigger the adblock start."
+msgstr "用于触发 adblock 启动的可选网络接口列表。"
+
+msgid "List of supported DNS backends."
+msgstr "支持的 DNS 后端列表。"
+
+msgid "List of supported and fully pre-configured download utilities."
+msgstr "支持且已安装的下载工具列表。"
+
+msgid "List step — source: %s, stage: %s, count: %s, in rc: %s, out rc: %s"
+msgstr "列表处理 — 对象：%s，阶段：%s，条目数：%s，输入码：%s，输出码：%s"
+
+msgid "Listed MAC addresses are allowed to use the remote DNS bypass."
+msgstr "所列 MAC 地址允许使用远程临时直通 DNS。"
+
+msgid "Live DNS query statistics parsed automatically from local capture. You can filter requests below or add domains directly to your allowlist/blocklist."
+msgstr "以下为自动从本地抓包解析的实时 DNS 查询统计，支持按关键字即时过滤或一键将域名加入黑白名单。"
+
+msgid "Loading logs..."
+msgstr "正在读取日志..."
+
+msgid "Local DNS Enforcement"
+msgstr "本地 DNS 强制"
+
+msgid "Log Debug"
+msgstr "调试"
+
+msgid "Log Error"
+msgstr "错误"
+
+msgid "Log Info"
+msgstr "信息"
+
+msgid "Log OK"
+msgstr "完成"
+
+msgid "Log View"
+msgstr "运行日志"
+
+msgid "Log Warning"
+msgstr "警告"
+
+msgid "MAC DNS Filter Targets"
+msgstr "MAC DNS 过滤器目标"
+
+msgid "MAC Remote Filter Targets"
+msgstr "MAC 远程过滤器目标"
+
+msgid "Mail client msmtp was not found; please install msmtp first"
+msgstr "未检测到邮件客户端 msmtp，请先安装 msmtp 软件包"
+
+msgid "Manage blocklist rule sources in one place. Only a name and subscription URL are required — Domain, Hosts, AdGuard (||domain^), DNSMasq, SmartDNS and Clash rule formats are recognized and deduplicated automatically."
+msgstr "在此统一添加或管理过滤规则源，只需填写名称与订阅地址——系统将自动识别 Domain、Hosts、AdGuard (||domain^)、DNSMasq、SmartDNS 及 Clash 等规则格式并自动去重。"
+
+msgid "Map"
+msgstr "地图"
+
+msgid "Map Reset"
+msgstr "地图重置"
+
+msgid "Newest first"
+msgstr "最新在上"
+
+msgid "Nice Level"
+msgstr "进程优先级"
+
+msgid "No GeoIP Map data!"
+msgstr "没有 GeoIP 地图数据！"
+
+msgid "No Search results!"
+msgstr "无匹配记录！"
+
+msgid "No adblock config found!"
+msgstr "未找到 adblock 配置！"
+
+msgid "No adblock logs yet."
+msgstr "暂无广告屏蔽运行日志。"
+
+msgid "No data."
+msgstr "无数据。"
+
+msgid "No download utility with SSL/HTTPS support found; please install curl, wget-ssl or libustream-ssl"
+msgstr "未检测到支持 SSL/HTTPS 的下载工具，请安装 libustream-ssl、wget-ssl 或 curl"
+
+msgid "No log entries to copy."
+msgstr "当前没有可复制的日志记录。"
+
+msgid "No matching DNS requests."
+msgstr "没有匹配的 DNS 请求。"
+
+msgid "No matching log entries."
+msgstr "没有匹配的日志记录。"
+
+msgid "No new data!"
+msgstr "已是最新数据，无需更新！"
+
+msgid "No valid rule entries to merge; wrote empty ruleset to %s"
+msgstr "无有效规则可供合并，仅向 %s 写入空规则头"
+
+msgid "Normal"
+msgstr "常规信息"
+
+msgid "Normal Priority"
+msgstr "正常优先级"
+
+msgid "Note: tcpdump or tcpdump-mini is not installed yet."
+msgstr "提示：当前系统尚未安装 tcpdump-mini 或 tcpdump 软件包。"
+
+msgid "Notification email sent successfully to \"%s\""
+msgstr "通知邮件已成功发送至“%s”"
+
+msgid "Number of download attempts in case of an error."
+msgstr "下载失败时的最大自动重试次数。"
+
+msgid "Only domains on the allowlist are permitted, all other DNS requests are rejected."
+msgstr "只允许白名单上的域名，所有其他 DNS 请求均被拒绝。"
+
+msgid "Open Overview"
+msgstr "打开概览设置"
+
+msgid "Optional tcpdump filter expression, logically ANDed to the internal port filter."
+msgstr "可选的 tcpdump 筛选表达式，逻辑上等同于内部端口筛选。"
+
+msgid "Override the pre-configured download options for the selected download utility. The output flag, e.g. '-o' for curl or '-O' for wget, must be the last parameter."
+msgstr "覆盖所选下载工具的预配置下载选项。输出标记，如 curl 的 '-o' 或 wget 的 '-O'，必须是最后一个参数。"
+
+msgid "General Settings"
+msgstr "基本设置"
+
+msgid "Overwrite the default target directory for the generated blocklist."
+msgstr "自定义拦截列表存放目录。"
+
+msgid "Package tcpdump-mini or tcpdump is not installed. Please install tcpdump-mini and restart adblock to collect DNS statistics."
+msgstr "当前系统未安装 tcpdump-mini 或 tcpdump，请安装后再重启广告屏蔽服务以采集 DNS 统计数据。"
+
+msgid "PassWall sync: updated %s instance \"%s\""
+msgstr "PassWall 联动：已同步更新 %s 实例“%s”"
+
+msgid "Pause Refresh"
+msgstr "暂停刷新"
+
+msgid "Paused"
+msgstr "已暂停"
+
+msgid "Please enable the adblock service first before refreshing rules."
+msgstr "请先勾选“启用”开启服务后再更新数据库。"
+
+msgid "Please install tcpdump or tcpdump-mini to use the DNS Report feature"
+msgstr "请先安装 tcpdump-mini 或 tcpdump 软件包以使用 DNS 统计报告功能"
+
+msgid "Prepared nftables filtered DNS policy rules for: %s"
+msgstr "已生成 nftables 过滤型 DNS 策略规则：%s"
+
+msgid "Prepared nftables local DNS enforcement rules — devices: %s, ports: %s"
+msgstr "已生成 nftables 本地 DNS 强制重定向规则 — 接口：%s，端口：%s"
+
+msgid "Prepared nftables temporary remote DNS bypass rules (%s, timeout: %s min)"
+msgstr "已生成 nftables 远程临时直通 DNS 规则（%s，超时：%s 分钟）"
+
+msgid "Prepared nftables unfiltered DNS bypass rules for: %s"
+msgstr "已生成 nftables 直通 DNS 绕过规则：%s"
+
+msgid "Processing..."
+msgstr "正在更新规则..."
+
+msgid "Profile used by 'msmtp' for adblock notification E-Mails."
+msgstr "msmtp 发送 adblock 通知电子邮件时的配置文件。"
+
+msgid "Protocol/URL format not supported"
+msgstr "协议/URL 格式不受支持"
+
+msgid "QRCode for Remote Access"
+msgstr "远程访问的二维码"
+
+msgid "Quad9 (malware)"
+msgstr "Quad9（恶意软件拦截）"
+
+msgid "Quad9 (unfiltered)"
+msgstr "Quad9（无过滤直通）"
+
+msgid "Raw syslog"
+msgstr "原始日志"
+
+msgid "Real-time adblock service logs with level filtering, keyword search, and hover preview of raw syslog lines."
+msgstr "实时查看广告屏蔽运行日志，支持级别筛选、中英双语关键字搜索，鼠标悬停可查看原始 syslog 内容。"
+
+msgid "Receiver address for adblock notification e-mails."
+msgstr "adblock 通知 E-Mail 的收件人地址。"
+
+msgid "Redirect all local DNS queries from specified LAN zones to the local DNS resolver, applies to UDP and TCP protocol."
+msgstr "将来自指定局域网区域的所有本地 DNS 查询重定向到本地 DNS 解析器，应用到 UDP 和 TCP 协议。"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Refresh DNS Report"
+msgstr "刷新 DNS 统计报告"
+
+msgid "Refresh Data"
+msgstr "更新数据库"
+
+msgid "Refresh Error!"
+msgstr "更新失败！"
+
+msgid "Refresh OK!"
+msgstr "更新成功！"
+
+msgid "Refresh..."
+msgstr "正在更新，请稍候..."
+
+msgid "Remote DNS"
+msgstr "远程临时放行"
+
+msgid "Remote DNS Timeout"
+msgstr "远程 DNS 超时"
+
+msgid "Report Chunk Count"
+msgstr "抓包分块保留数量"
+
+msgid "Report Chunk Size"
+msgstr "抓包文件区块大小"
+
+msgid "Report Directory"
+msgstr "抓包文件目录"
+
+msgid "Report Filter"
+msgstr "报告筛选器"
+
+msgid "Report Interface"
+msgstr "抓包接口"
+
+msgid "Report Ports"
+msgstr "抓包监听端口"
+
+msgid "Report chunk count used by tcpdump."
+msgstr "tcpdump 抓包文件分块保留数量。"
+
+msgid "Report chunk size used by tcpdump in MByte."
+msgstr "tcpdump 抓包文件分块大小（MByte）。"
+
+msgid "Report directory \"%s\" does not exist or is not mounted yet; please check Report Directory settings"
+msgstr "抓包统计目录“%s”不存在或尚未挂载，请检查“抓包文件目录”设置"
+
+msgid "Required OpenWrt system shell libraries were not found"
+msgstr "未找到必需的 OpenWrt 系统脚本函数库"
+
+msgid "Required system command \"%s\" / \"%s\" was not found"
+msgstr "未找到必需的系统命令“%s”/“%s”"
+
+msgid "Resolve IPs"
+msgstr "解析 IP 地址"
+
+msgid "Resolve reporting IP addresses by using reverse DNS (PTR) lookups."
+msgstr "通过反向 DNS (PTR) 查询，将统计报告中的 IP 地址解析为主机名。"
+
+msgid "Restrictive allowlist-only (Jail) mode enabled (%s)"
+msgstr "白名单独占（隔离）模式已启用（%s）"
+
+msgid "Result"
+msgstr "结果"
+
+msgid "Resume"
+msgstr "恢复拦截"
+
+msgid "Resume Refresh"
+msgstr "恢复刷新"
+
+msgid "Resumed adblock filtering via external DNS bridge"
+msgstr "已通过外部 DNS 桥接恢复广告屏蔽"
+
+msgid "Resumed adblock filtering via local DNS"
+msgstr "已通过本地 DNS 恢复广告屏蔽"
+
+msgid "Routes selected MACs or interfaces to a filtered external DNS resolver, bypassing local adblock."
+msgstr "将所选 MAC 或接口流量路由到外部过滤 DNS，绕过本地 adblock。"
+
+msgid "Routes selected MACs or interfaces to an unfiltered external DNS resolver, bypassing local adblock."
+msgstr "将所选 MAC 或接口流量路由到直通的外部 DNS 解析器，绕过本地 adblock。"
+
+msgid "Run Flags"
+msgstr "运行标记"
+
+msgid "Run Information"
+msgstr "运行信息"
+
+msgid "Run Interfaces"
+msgstr "运行接口"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "SafeSearch"
+msgstr "安全搜索"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save & Apply"
+msgstr "保存并应用"
+
+msgid "Scheduled Update"
+msgstr "定时更新"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "Search active blocklists and backups for a specific domain."
+msgstr "在当前激活的拦截列表与备份中搜索指定域名。"
+
+msgid "Select active rule sources configured in %s (formats are recognized and deduplicated automatically)."
+msgstr "从 %s 中选择需要启用的过滤规则源（支持自动识别各种规则格式并去重）。"
+
+msgid "Send adblock related notification e-mails. This needs the additional 'msmtp' package installation."
+msgstr "发送广告拦截相关的通知邮件。需要安装 msmtp 软件包。"
+
+msgid "Sender address for adblock notification E-Mails."
+msgstr "AdBlock 通知邮件的发送地址。"
+
+msgid "Service task started — action: %s, priority: %s, PID: %s"
+msgstr "服务任务已启动 — 动作：%s，优先级：%s，PID：%s"
+
+msgid "Set the dns backend instance used by adblock."
+msgstr "设置 adblock 所用的 DNS 后端实例。"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Shift DNS Blocklist"
+msgstr "DNS 拦截列表转存"
+
+msgid "Shift the final DNS blocklist to the backup directory and only set a soft link to this file in memory. As long as your backup directory resides on an external drive, enable this option to save memory."
+msgstr "将最终的 DNS 拦截列表移至备份目录，并在内存中仅保留该文件的软链接。如果备份目录位于外部存储器上，请启用此选项以节省内存。"
+
+msgid "Short-Video Block"
+msgstr "短视频拦截"
+
+msgid "Show Advanced Settings"
+msgstr "显示高级设置"
+
+msgid "Show advanced options such as DNS backend, startup trigger, download parameters, firewall policies and report tuning."
+msgstr "显示 DNS 后端、启动触发接口、下载参数、防火墙策略及统计报告详细参数等高级选项。"
+
+msgid "Showing %d / %d entries"
+msgstr "显示 %d / %d 条"
+
+msgid "Some remote rule sources were unreachable during boot; scheduled one automatic retry in %ss"
+msgstr "开机阶段部分远程规则源暂不可达，已安排 %s 秒后在后台自动重试一次"
+
+msgid "Started DNS report capture — interface: %s, port: %s, filter: %s, directory: %s"
+msgstr "已启动 DNS 统计抓包 — 接口：%s，端口：%s，筛选器：%s，目录：%s"
+
+msgid "Startup Trigger Interface"
+msgstr "启动触发接口"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Subscribe Rules Data"
+msgstr "去广告规则"
+
+msgid "Subscription URL"
+msgstr "订阅地址"
+
+msgid "Suspend"
+msgstr "暂停拦截"
+
+msgid "Suspended adblock filtering via external DNS bridge"
+msgstr "已通过外部 DNS 桥接暂停广告屏蔽"
+
+msgid "Suspended adblock filtering via local DNS"
+msgstr "已通过本地 DNS 暂停广告屏蔽"
+
+msgid "System Info"
+msgstr "系统信息"
+
+msgid "TLD Compression"
+msgstr "顶级域名压缩"
+
+msgid "TLD compression — before: %s, after: %s"
+msgstr "顶级域名压缩 — 压缩前：%s，压缩后：%s"
+
+msgid "Target directory for DNS related report files."
+msgstr "DNS 统计报告输出路径。"
+
+msgid "Target directory for blocklist backups."
+msgstr "拦截列表备份目录。"
+
+msgid "The IP blocklist is too big, unable to save modifications."
+msgstr "IP 黑名单文件过大，无法保存修改。"
+
+msgid "The allowlist is too big, unable to save modifications."
+msgstr "白名单太大，无法保存修改。"
+
+msgid "The blocklist is too big, unable to save modifications."
+msgstr "黑名单太大，无法保存更改。"
+
+msgid "The list of ports used by tcpdump."
+msgstr "tcpdump 所用的端口列表。"
+
+msgid "The search is running, please wait..."
+msgstr "正在搜索，请稍候..."
+
+msgid "The selected priority will be used for adblock background processing."
+msgstr "所选优先级将被用于 adblock 后台进程。"
+
+msgid "The top level domain compression removes thousands of needless host entries from the final DNS blocklist."
+msgstr "顶级域名压缩会从最终的 DNS 阻止列表中移除数千条不必要的主机条目。"
+
+msgid "Time"
+msgstr "时间"
+
+msgid "Time limit in minutes for using the remote DNS bypass per listed MAC address."
+msgstr "每个 MAC 地址使用远程直通 DNS 的时间限制（分钟）。"
+
+msgid "Timeout to wait for a successful DNS backend restart."
+msgstr "等待 DNS 后端成功重新启动的超时值。"
+
+msgid "Top Blocked Domains"
+msgstr "拦截最多的域名"
+
+msgid "Top Clients"
+msgstr "请求数最多的客户端"
+
+msgid "Top Domains"
+msgstr "请求最多的域名"
+
+msgid "Topic for adblock notification E-Mails."
+msgstr "广告拦截通知邮件的主题。"
+
+msgid "Total"
+msgstr "总数"
+
+msgid "Total %d entries"
+msgstr "共 %d 条"
+
+msgid "Total Records:"
+msgstr "当前总记录数："
+
+msgid "Trigger Delay"
+msgstr "触发延时"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Unable to copy logs to clipboard."
+msgstr "无法复制日志到剪贴板。"
+
+msgid "Unable to parse the adblock runtime information!"
+msgstr "无法解析 adblock 运行时信息！"
+
+msgid "Unable to save modifications: %s"
+msgstr "无法保存更改：%s"
+
+msgid "Unfiltered DNS"
+msgstr "无过滤 DNS"
+
+msgid "Update time (every day)"
+msgstr "更新时间 (每天)"
+
+msgid "Upstream network ready after %ss boot wait, starting rule download"
+msgstr "开机等待 %s 秒后外网连接已就绪，开始拉取远程规则"
+
+msgid "Upstream network still not ready after %ss boot wait; loading local and cached lists first"
+msgstr "开机等待 %s 秒后外网仍未就绪，先加载本地名单与缓存规则"
+
+msgid "Verbose Debug Logging"
+msgstr "详细调试日志"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Warnings & Errors"
+msgstr "警告与错误"
+
+msgid "Working directory \"%s\" does not exist or is not mounted yet; check Base Directory or increase Trigger Delay"
+msgstr "临时工作目录“%s”不存在或尚未挂载，请检查“工作目录”或调大“触发延时”"
+
+msgid "Wrap lines"
+msgstr "自动换行"
+
+msgid "bind"
+msgstr "bind"
+
+msgid "dnsmasq"
+msgstr "dnsmasq"
+
+msgid "kresd"
+msgstr "kresd"
+
+msgid "max. result set size"
+msgstr "最大结果集大小"
+
+msgid "max. top statistics"
+msgstr "最大热门统计数量"
+
+msgid "online documentation"
+msgstr "在线文档"
+
+msgid "raw"
+msgstr "raw (无后端/系统原生)"
+
+msgid "smartdns"
+msgstr "smartdns"
+
+msgid "unbound"
+msgstr "unbound"
+
+msgid "32 MB (Default)"
+msgstr "32 MB（默认）"
+
+msgid "Available memory (%s MB) is below the protection threshold (%s MB); skipped blocklist loading to prevent OOM"
+msgstr "当前可用内存（%s MB）低于保护阈值（%s MB），已跳过规则加载以防止内存溢出（OOM）"
+
+msgid "Disabled (0 MB)"
+msgstr "禁用（0 MB）"
+
+msgid "Low Memory Protection Threshold"
+msgstr "低内存保护阈值"
+
+msgid "Low memory protection active: capped blocklist from %s to %s domains (%s MB free across %s DNS instance(s), threshold %s MB)"
+msgstr "已触发低内存保护：拦截规则已从 %s 条自动缩减至 %s 条（当前可用内存 %s MB，%s 个 DNS 实例，保底阈值 %s MB）"
+
+msgid "Reserve at least this amount of available RAM (MB). Automatically caps oversized blocklists (accounting for PassWall multi-instance overhead) or skips loading when free memory drops below the threshold; set to 0 to disable."
+msgstr "至少保留的系统可用内存（MB）。当规则过大或开启 PassWall 多实例时会自动按内存预算缩减规则上限，低于该阈值时跳过加载以防死机；设为 0 则禁用保护。"

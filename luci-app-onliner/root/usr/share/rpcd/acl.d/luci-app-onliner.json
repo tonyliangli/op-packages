@@ -1,0 +1,24 @@
+{
+	"luci-app-onliner": {
+		"description": "Grant access to the LuCI online users view",
+		"read": {
+			"ubus": {
+				"luci-rpc": [ "getHostHints" ],
+				"file": [ "exec" ],
+				"uci": [ "changes", "get" ]
+			},
+			"file": {
+				"/bin/sh /usr/share/onliner/onliner.sh": [ "exec" ],
+				"/bin/sh /usr/share/onliner/onliner-scan.sh start": [ "exec" ],
+				"/tmp/onliner.scan.status": [ "read" ]
+			},
+			"uci": [ "onliner" ]
+		},
+		"write": {
+			"ubus": {
+				"uci": [ "add", "apply", "commit", "confirm", "delete", "set" ]
+			},
+			"uci": [ "onliner" ]
+		}
+	}
+}

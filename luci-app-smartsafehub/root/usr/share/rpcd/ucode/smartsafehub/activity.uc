@@ -4,6 +4,8 @@
 import * as fs from 'fs';
 
 import {
+	read_json_object,
+	integer_value,
 	emit_activity_event,
 	failure,
 	new_uci_cursor,
@@ -14,20 +16,12 @@ import {
 const ACTIVITY_HISTORY_FILE = '/tmp/smartsafehub/activity-history.jsonl';
 const LEGACY_EVENTS_FILE = '/tmp/smartsafehub/events.jsonl';
 const ACTIVITY_SYNC_STATE_FILE = '/tmp/smartsafehub/activity-sync.json';
-const LICENSE_STATE_FILE = '/tmp/smartsafehub/license.json';
+const DEVICE_STATE_FILE = '/tmp/smartsafehub/device.json';
 const ACTIVITY_SYNC_HELPER = '/usr/libexec/smartsafehub-activity-sync';
 const ACTIVITY_SYNC_INIT = '/etc/init.d/smartsafehub-activity-sync';
 const MAX_ACTIVITY_EVENTS = 128;
 const MAX_ACTIVITY_FILE_BYTES = 1048576;
 
-function integer_value(value, fallback) {
-	const parsed = int(value);
-	const parsed_type = type(parsed);
-
-	return (parsed_type == 'int' || parsed_type == 'double') && parsed == parsed
-		? parsed
-		: fallback;
-}
 
 function valid_severity(value) {
 	return value == 'info' || value == 'success' || value == 'warning' || value == 'error';
@@ -73,21 +67,6 @@ function normalize_event(document) {
 }
 
 
-function read_json_document(path) {
-	const raw = fs.readfile(path);
-	if (type(raw) != 'string' || !length(raw)) {
-		return null;
-	}
-
-	try {
-		const document = json(raw);
-		return type(document) == 'object' && type(document) != 'array' ? document : null;
-	}
-	catch (e) {
-		return null;
-	}
-}
-
 function bool_config(value, fallback) {
 	if (value == null || value == '') {
 		return fallback;
@@ -106,18 +85,19 @@ function cloud_sync_enabled() {
 	return bool_config(ctx.get('smartsafehub', 'activity', 'cloud_sync_enabled'), false);
 }
 
-function license_cloud_entitlement() {
-	const state = read_json_document(LICENSE_STATE_FILE);
+function device_cloud_entitlement() {
+	const state = read_json_object(DEVICE_STATE_FILE);
 	if (state == null) {
 		return { eligible: null, plan: null };
 	}
 
 	const plan = type(state?.plan) == 'string' && length(state.plan) ? state.plan : null;
-	if (state?.phase == 'active' && state?.deviceAction == 'none' &&
-		(plan == 'pro' || plan == 'ultimate')) {
+	const supported_plan = plan == 'free' || plan == 'pro' || plan == 'ultimate';
+	if (state?.phase == 'registered' && state?.lastResult == 'active' &&
+		state?.accountRegistered == true && supported_plan) {
 		return { eligible: true, plan: plan };
 	}
-	if (state?.phase == 'unconfigured' || state?.phase == 'cleared' || plan == 'free') {
+	if (state?.accountRegistered == false) {
 		return { eligible: false, plan: plan };
 	}
 
@@ -141,7 +121,7 @@ function invalid_cloud_sync_state() {
 
 function read_cloud_sync() {
 	const enabled = cloud_sync_enabled();
-	const entitlement = license_cloud_entitlement();
+	const entitlement = device_cloud_entitlement();
 	const raw = fs.readfile(ACTIVITY_SYNC_STATE_FILE);
 	let cloud;
 
@@ -281,11 +261,11 @@ export function update_activity_cloud_sync(request) {
 
 	const current_enabled = cloud_sync_enabled();
 	if (enabled) {
-		const entitlement = license_cloud_entitlement();
+		const entitlement = device_cloud_entitlement();
 		if (entitlement.eligible != true) {
 			return failure(
 				'ACTIVITY_CLOUD_SYNC_NOT_ELIGIBLE',
-				'Cloud 활동 기록은 활성 Pro 또는 Ultimate 멤버십에서 사용할 수 있습니다.'
+				'Cloud 활동 기록은 SmartSafeHub 계정에 연결된 기기에서 사용할 수 있습니다.'
 			);
 		}
 	}
@@ -323,9 +303,9 @@ export function update_activity_cloud_sync(request) {
 	}
 
 	if (enabled) {
-		// Prime entitlement/credential state immediately instead of making the
+		// Prime account/credential state immediately instead of making the
 		// user wait for the normal daemon startup delay. This remains detached
-		// from rpcd because license status-sync performs HTTPS I/O.
+		// from rpcd because device status-sync performs HTTPS I/O.
 		run_command([
 			'/bin/sh',
 			'-c',

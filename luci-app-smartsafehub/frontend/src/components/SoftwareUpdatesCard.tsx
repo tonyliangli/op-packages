@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
 
 import { CustomSelect } from './CustomSelect';
+import { RelativeTimestamp } from './RelativeTimestamp';
 import { TimeSelect } from './TimeSelect';
 import type { SoftwareUpdateAction } from '../hooks/useSoftwareUpdates';
+import type { FirmwareStatus } from '../types/firmware';
 import type {
   SoftwareUpdateChannel,
   SoftwareUpdateError,
@@ -10,6 +12,7 @@ import type {
   SoftwareUpdateStatus,
 } from '../types/updates';
 import { isSoftwareUpdateCheckStale } from '../utils/softwareUpdates';
+import { compareBundledVersion } from '../utils/firmwareBundling';
 import {
   AlertIcon,
   CheckCircleIcon,
@@ -24,6 +27,7 @@ interface SoftwareUpdatesCardProps {
   action: SoftwareUpdateAction;
   actionError: string | null;
   data: SoftwareUpdateStatus | null;
+  firmware: FirmwareStatus | null;
   error: string | null;
   loading: boolean;
   message: string | null;
@@ -188,6 +192,7 @@ export function SoftwareUpdatesCard({
   action,
   actionError,
   data,
+  firmware,
   error,
   loading,
   message,
@@ -226,6 +231,19 @@ export function SoftwareUpdatesCard({
   const currentPackage = data?.packages.find((item) => item.name === UPDATE_PACKAGE) ??
     data?.packages[0] ??
     null;
+  const firmwareBundledVersion = firmware?.updateAvailable
+    ? firmware.release?.bundledSoftware?.smartsafehub
+    : null;
+  const latestReleaseNoteOnly = Boolean(
+    data &&
+    !data.releaseNotesComplete &&
+    data.releaseNotes.length === 1 &&
+    currentPackage?.name === UPDATE_PACKAGE &&
+    data.releaseNotes[0]?.version === currentPackage.availableVersion
+  );
+  const softwareIncludedInFirmware =
+    Boolean(data?.lastCheckAt && data.updateCount === 0 && !updateCheckStale && currentPackage?.name === UPDATE_PACKAGE) &&
+    compareBundledVersion(firmwareBundledVersion, currentPackage?.installedVersion) === 'same';
 
   const hasSettingsChanges = (next: Partial<SoftwareUpdateSettingsInput> = {}) => {
     if (!data) {
@@ -495,7 +513,7 @@ export function SoftwareUpdatesCard({
                   Last check
                 </dt>
                 <dd class="mt-2 mb-0 ml-0 text-sm font-black text-slate-950">
-                  {formatTimestamp(data.lastCheckAt)}
+                  <RelativeTimestamp fallback="아직 없음" timestamp={data.lastCheckAt} />
                 </dd>
               </div>
               <div class="bg-white p-4">
@@ -522,7 +540,7 @@ export function SoftwareUpdatesCard({
                 <div>
                   <h3 class="m-0 text-base font-black text-amber-950">업데이트 확인이 지연되고 있습니다.</h3>
                   <p class="mt-1 mb-0 text-sm leading-6 text-amber-800">
-                    마지막 확인은 {formatTimestamp(data.lastCheckAt)}에 완료되었습니다. 자동 확인 상태를 점검하거나 업데이트 확인을 실행해 주세요.
+                    마지막 업데이트 확인: <RelativeTimestamp timestamp={data.lastCheckAt} />. 자동 확인 상태를 점검하거나 업데이트 확인을 실행해 주세요.
                   </p>
                 </div>
               </div>
@@ -539,8 +557,13 @@ export function SoftwareUpdatesCard({
                 <div>
                   <h3 class="m-0 text-base font-black text-emerald-950">최신 버전을 사용 중입니다.</h3>
                   <p class="mt-1 mb-0 text-sm leading-6 text-emerald-800">
-                    마지막 확인은 {formatTimestamp(data.lastCheckAt)}에 완료되었습니다.
+                    마지막 업데이트 확인: <RelativeTimestamp timestamp={data.lastCheckAt} />.
                   </p>
+                  {softwareIncludedInFirmware ? (
+                    <p class="mt-2 mb-0 text-xs leading-5 text-emerald-800" data-section="software-firmware-match">
+                      새 펌웨어에도 동일한 관리 소프트웨어({firmwareBundledVersion})가 포함되어 있어 별도로 업데이트할 필요가 없습니다.
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </section>
@@ -633,9 +656,6 @@ export function SoftwareUpdatesCard({
                 <div class="flex min-w-0 items-start justify-between gap-4">
                   <div class="min-w-0">
                     <strong class="block text-sm font-black text-slate-950">자동으로 업데이트 확인</strong>
-                    <span class="mt-1 block text-xs leading-5 text-slate-500">
-                      선택한 주기에 새 관리 소프트웨어 버전을 확인합니다.
-                    </span>
                   </div>
                   <SettingSwitch
                     checked={checkEnabled}
@@ -675,9 +695,6 @@ export function SoftwareUpdatesCard({
                 <div class="flex min-w-0 items-start justify-between gap-4">
                   <div class="min-w-0">
                     <strong class="block text-sm font-black text-slate-950">자동으로 업데이트 설치</strong>
-                    <span class="mt-1 block text-xs leading-5 text-slate-500">
-                      새 버전이 있으면 지정한 시각에 자동으로 설치합니다.
-                    </span>
                   </div>
                   <SettingSwitch
                     checked={autoInstall}
@@ -742,14 +759,18 @@ export function SoftwareUpdatesCard({
                   </p>
                   <h3 class="mt-2 mb-0 text-lg font-black text-slate-950">업데이트 내용</h3>
                   <p class="mt-2 mb-0 text-sm leading-6 text-slate-500">
-                    현재 설치된 버전 이후 포함되는 주요 변경 사항입니다.
+                    {latestReleaseNoteOnly
+                      ? '릴리즈 내역이 많거나 일부 내역을 가져올 수 없어 최신 버전의 변경 사항만 표시합니다.'
+                      : '현재 설치된 버전 이후 포함되는 주요 변경 사항입니다.'}
                   </p>
                 </div>
                 {data.releaseNotes.length ? (
                   <span class="shrink-0 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-slate-600">
-                    {data.releaseNotes.length === 1
-                      ? '1개 릴리즈'
-                      : `${data.releaseNotes.length}개 릴리즈`}
+                    {latestReleaseNoteOnly
+                      ? '최신 릴리즈 노트'
+                      : data.releaseNotes.length === 1
+                        ? '1개 릴리즈'
+                        : `${data.releaseNotes.length}개 릴리즈`}
                   </span>
                 ) : null}
               </div>
@@ -809,7 +830,9 @@ export function SoftwareUpdatesCard({
 
                   {!data.releaseNotesComplete ? (
                     <p class="m-0 rounded-xl bg-amber-50 px-4 py-3 text-xs font-bold leading-5 text-amber-800">
-                      일부 릴리즈 노트를 불러오지 못했습니다. 업데이트 확인과 설치는 계속 사용할 수 있습니다.
+                      {latestReleaseNoteOnly
+                        ? '최신 버전의 릴리즈 노트만 표시합니다. 이전 버전의 변경 사항은 생략되었을 수 있습니다.'
+                        : '일부 릴리즈 노트를 불러오지 못했습니다. 업데이트 확인과 설치는 계속 사용할 수 있습니다.'}
                     </p>
                   ) : null}
                 </div>

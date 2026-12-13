@@ -54,7 +54,7 @@ const port_presets = {
       	common_udpport: uci.get(uciconf, ucifchm, 'common_udpport') || '20-21,22,53,80,110,143,443,853,993,995,8080,8443,9418',
       	smtp_tcpport: uci.get(uciconf, ucifchm, 'smtp_tcpport') || '465,587',
       	stun_port: uci.get(uciconf, ucifchm, 'stun_port') || '3478,19302',
-      	turn_port: uci.get(uciconf, ucifchm, 'turn_port') || '5349',
+      	turn_tcpport: uci.get(uciconf, ucifchm, 'turn_tcpport') || '5349',
 		google_fcm_port: uci.get(uciconf, ucifchm, 'google_fcm_port') || '443,5228-5230',
       	steam_client_port: uci.get(uciconf, ucifchm, 'steam_client_port') || '27015-27050',
       	steam_p2p_udpport: uci.get(uciconf, ucifchm, 'steam_p2p_udpport') || '3478,4379,4380,27000-27100',
@@ -121,6 +121,20 @@ function parse_filter(cfg) {
 		return cfg;
 }
 
+function get_listener(cfg, no_verify) {
+	if (isEmpty(cfg))
+		return null;
+
+	const label = uci.get(uciconf, cfg, 'label');
+	if (isEmpty(label)) {
+		if (no_verify)
+			return cfg;
+		else
+			die(sprintf("%s's label is missing, please check your configuration.", cfg));
+	} else
+		return label;
+}
+
 function get_proxy(cfg, no_verify) {
 	if (isEmpty(cfg))
 		return null;
@@ -179,7 +193,11 @@ function parse_entry(cfg) {
 	function _payloadStrategy(payload) {
 		// LOGIC_TYPE,((payload1),(payload2))
 		if (payload.factor === null || (type(payload.factor) in ['bool', 'int', 'string'])) {
-			return sprintf(payload.deny ? 'NOT,((%s))' : '%s', join(',', [payload.type, payload.factor ?? '']));
+			return sprintf(payload.deny ? 'NOT,((%s))' : '%s', join(',',
+				(payload.type === 'IN-NAME')
+				? [payload.type, get_listener(payload.factor) ?? '']
+				: [payload.type, payload.factor ?? '']
+			));
 		} else if (type(payload.factor) === 'array') {
 			return sprintf(`${payload.type},(%s)`, join(',', map(payload.factor, p => `(${_payloadStrategy(p)})`)));
 		} else if (type(payload.factor) === 'object') {
@@ -194,13 +212,12 @@ function parse_entry(cfg) {
 
 	if (rule.subrule)
 		return sprintf('SUB-RULE,(%s),%s', payload, rule.subrule);
+	else if (rule.type === 'MATCH')
+		return join(',', [rule.type, rule.detour]);
 	else
-		if (rule.type === 'MATCH')
-			return join(',', [rule.type, rule.detour]);
-		else
-			return join(',', [...[payload, rule.detour],
-				...(rule.params ? keys(rule.params) : [])
-			]);
+		return join(',', [...[payload, rule.detour],
+			...(rule.params ? keys(rule.params) : [])
+		]);
 }
 /* Config helper END */
 
@@ -352,20 +369,7 @@ uci.foreach(uciconf, uciinbd, (cfg) => {
 	if (cfg.enabled === '0')
 		return;
 
-	const listener = parseListener(cfg);
-	listener.proxy = get_proxy(listener.proxy);
-	if (listener["reality-config"])
-		listener["reality-config"].proxy = get_proxy(listener["reality-config"].proxy);
-	if (listener["shadow-tls"])
-		listener["shadow-tls"].handshake.proxy = get_proxy(listener["shadow-tls"].handshake.proxy);
-	if (listener["res-tls"])
-		listener["res-tls"].proxy = get_proxy(listener["res-tls"].proxy);
-	if (listener["jls-config"])
-		listener["jls-config"].proxy = get_proxy(listener["jls-config"].proxy);
-	if (listener["jls-upstream"])
-		listener["jls-upstream"].proxy = get_proxy(listener["jls-upstream"].proxy);
-
-	push(config.listeners, listener);
+	push(config.listeners, parseListener(cfg, get_proxy));
 });
 /* Tun settings */
 if (match(proxy_mode, /tun/))
@@ -522,7 +526,7 @@ uci.foreach(uciconf, ucinode, (cfg) => {
 		uuid: cfg.vmess_uuid || cfg.uuid,
 		cipher: cfg.vmess_chipher || cfg.shadowsocks_chipher,
 		password: cfg.shadowsocks_password || cfg.password,
-		hostname: cfg.tailscale_hostname || cfg.easytier_hostname,
+		hostname: cfg.tailscale_hostname || cfg.easytier_hostname || ubus.call('system', 'board')?.hostname,
 		headers: cfg.headers ? json(cfg.headers) : null,
 		network: cfg.zerotier_network_id || cfg.masque_network || null,
 		"state-dir": (cfg.type in ['zerotier', 'tailscale', 'easytier']) ? `${HM_DIR}/${ucinode}/${cfg['.name']}` : null,
@@ -559,6 +563,7 @@ uci.foreach(uciconf, ucinode, (cfg) => {
 		psk: cfg.snell_psk,
 		version: strToInt(cfg.snell_version),
 		reuse: strToBool(cfg.snell_reuse),
+		mode: cfg.snell_mode,
 
 		/* VMess / VLESS */
 		flow: cfg.vless_flow,
@@ -607,13 +612,14 @@ uci.foreach(uciconf, ucinode, (cfg) => {
 			token: cfg.hysteria2_realm_token,
 			"realm-id": cfg.hysteria2_realm_id,
 			"stun-servers": cfg.hysteria2_realm_stun_servers,
-			// @TLS of server-url
-			//sni,
-			//alpn,
-			//"skip-cert-verify",
-			//fingerprint,
-			//certificate,
-			//"private-key"
+			// TLS of server-url
+			sni: cfg.hysteria2_realm_sni,
+			alpn: cfg.hysteria2_realm_alpn,
+			fingerprint: cfg.hysteria2_realm_fingerprint,
+			"name-cert-verify": cfg.hysteria2_realm_name_cert_verify,
+			"skip-cert-verify": strToBool(cfg.hysteria2_realm_skip_cert_verify),
+			certificate: cfg.hysteria2_realm_cert_path, // mTLS
+			"private-key": cfg.hysteria2_realm_key_path // mTLS
 		} : null,
 
 		/* ShadowQUIC */
@@ -825,6 +831,7 @@ uci.foreach(uciconf, ucinode, (cfg) => {
 				path: cfg.transport_path || '/',
 				headers: cfg.transport_http_headers ? json(cfg.transport_http_headers) : null,
 				mode: cfg.transport_xhttp_mode,
+				"max-receive-buffer-per-stream": strToInt(cfg.transport_xhttp_max_receive_buffer_per_stream) || null,
 				"no-grpc-header": strToBool(cfg.transport_xhttp_no_grpc_header),
 				"x-padding-bytes": cfg.transport_xhttp_x_padding_bytes,
 				// @bypassing CDN's potential detection /* https://github.com/MetaCubeX/mihomo/commit/2337d70d86fa15efe7b69ee54bff6139ebfabcf6 */
@@ -898,7 +905,7 @@ uci.foreach(uciconf, ucipgrp, (cfg) => {
 		url: cfg.url,
 		interval: cfg.url ? durationToSecond(cfg.interval) ?? 600 : null,
 		timeout: cfg.url ? strToInt(cfg.timeout) || 5000 : null,
-		lazy: (cfg.lazy === '0') ? false : null,
+		lazy: (cfg.lazy === '0') ? false : true,
 		"expected-status": cfg.url ? cfg.expected_status || '204' : null,
 		"max-failed-times": cfg.url ? strToInt(cfg.max_failed_times) ?? 5 : null,
 		// General fields
@@ -931,15 +938,6 @@ uci.foreach(uciconf, uciprov, (cfg) => {
 			proxy: get_proxy(cfg.proxy),
 			"age-secret-key": cfg.age_private_key,
 			header: cfg.header ? json(cfg.header) : null,
-			/* Health fields */
-			"health-check": cfg.health_enable === '0' ? {enable: false} : {
-				enable: true,
-				url: cfg.health_url,
-				interval: durationToSecond(cfg.health_interval) ?? 600,
-				timeout: strToInt(cfg.health_timeout) || 5000,
-				lazy: (cfg.health_lazy === '0') ? false : null,
-				"expected-status": cfg.health_expected_status || '204'
-			},
 			/* Override fields */
 			override: {
 				"additional-prefix": cfg.override_prefix,
@@ -964,7 +962,16 @@ uci.foreach(uciconf, uciprov, (cfg) => {
 			filter: parse_filter(cfg.filter),
 			"exclude-filter": parse_filter(cfg.exclude_filter),
 			"exclude-type": parse_filter(cfg.exclude_type)
-		})
+		}),
+		/* Health fields */
+		"health-check": strToBool(cfg.health_enable) ? {
+			enable: true,
+			url: cfg.health_url,
+			interval: durationToSecond(cfg.health_interval) ?? 600,
+			timeout: strToInt(cfg.health_timeout) || 5000,
+			lazy: (cfg.health_lazy === '0') ? false : true,
+			"expected-status": cfg.health_expected_status || '204'
+		} : {enable: false},
 	};
 });
 /* Provider END */

@@ -259,6 +259,45 @@
 }
 
 
+/* Apps is an optional expansion area, not the current page by default.
+ * Avoid translucent *light* teal utilities on dark backgrounds: the 40% white
+ * mix makes an unselected Apps link look like a grey selected overlay. */
+.ssh-apps-nav-link:not([aria-current='page']) {
+  border: 1px solid #99f6e4;
+  background-color: #f0fdfa;
+  color: #115e59;
+}
+
+.ssh-apps-nav-link:not([aria-current='page']):hover {
+  border-color: #5eead4;
+  background-color: #ccfbf1;
+}
+
+.ssh-apps-nav-description {
+  color: #0f766e;
+}
+
+.ssh-app[data-theme='dark'] .ssh-apps-nav-link:not([aria-current='page']) {
+  border-color: #134e4a;
+  background-color: rgb(20 184 166 / 0.09);
+  color: #e2e8f0;
+}
+
+.ssh-app[data-theme='dark'] .ssh-apps-nav-link:not([aria-current='page']):hover {
+  border-color: #0f766e;
+  background-color: rgb(20 184 166 / 0.16);
+  color: #5eead4;
+}
+
+.ssh-app[data-theme='dark'] .ssh-apps-nav-description {
+  color: #5eead4;
+}
+
+.ssh-apps-nav-link:focus-visible {
+  outline: 2px solid #0d9488;
+  outline-offset: 2px;
+}
+
 .ssh-sidebar-toggle {
   border: 1px solid #e2e8f0;
   background: #ffffff;
@@ -475,6 +514,35 @@
   }
 }
 
+/* Domain-rule group headers are theme-aware even when hovered. */
+.ssh-app .ssh-rule-group-toggle:hover {
+  background-color: #f1f5f9;
+}
+
+.ssh-app[data-theme='dark'] .ssh-rule-group-toggle:hover {
+  background-color: #1e293b;
+}
+
+/* WebKit's credential autofill can otherwise leave a bright yellow password
+ * field inside the dark settings panel. Keep saved-password support enabled. */
+.ssh-app[data-theme='dark'] .ssh-password-input:-webkit-autofill,
+.ssh-app[data-theme='dark'] .ssh-password-input:-webkit-autofill:hover,
+.ssh-app[data-theme='dark'] .ssh-password-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #f8fafc;
+  -webkit-box-shadow: 0 0 0 1000px #0f172a inset;
+  box-shadow: 0 0 0 1000px #0f172a inset;
+  caret-color: #f8fafc;
+}
+
+.ssh-app[data-theme='light'] .ssh-password-input:-webkit-autofill,
+.ssh-app[data-theme='light'] .ssh-password-input:-webkit-autofill:hover,
+.ssh-app[data-theme='light'] .ssh-password-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #0f172a;
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+  box-shadow: 0 0 0 1000px #ffffff inset;
+  caret-color: #0f172a;
+}
+
 /* Authenticated product color theme. The application lives inside a shadow
  * root, so these overrides can safely remap the existing utility palette
  * without affecting LuCI itself. */
@@ -560,6 +628,14 @@
   border-color: #334155;
 }
 
+/* Tailwind v4's divide-y/divide-slate-* rules style the LIST CHILDREN,
+ * not the list container. Override that same child border in dark mode.
+ * A border-color on the parent alone leaves the light separator visible. */
+.ssh-app[data-theme='dark'] [class~='divide-slate-100'] > :not(:last-child),
+.ssh-app[data-theme='dark'] [class~='divide-slate-200'] > :not(:last-child) {
+  border-color: #1e293b;
+}
+
 .ssh-app[data-theme='dark'] [class~='border-white/80'] {
   border-color: #334155;
 }
@@ -577,6 +653,7 @@
 
 .ssh-app[data-theme='dark'] [class~='text-teal-700'],
 .ssh-app[data-theme='dark'] [class~='text-teal-800'],
+.ssh-app[data-theme='dark'] [class~='text-teal-900'],
 .ssh-app[data-theme='dark'] [class~='text-teal-950'] {
   color: #5eead4;
 }
@@ -602,6 +679,7 @@
   color: #7dd3fc;
 }
 
+.ssh-app[data-theme='dark'] [class~='border-sky-100'],
 .ssh-app[data-theme='dark'] [class~='border-sky-200'] {
   border-color: #075985;
 }
@@ -687,6 +765,7 @@
   --tw-ring-color: #7f1d1d;
 }
 
+.ssh-app[data-theme='dark'] [class~='bg-rose-100'],
 .ssh-app[data-theme='dark'] [class~='bg-rose-50'] {
   background-color: rgb(244 63 94 / 0.12);
 }
@@ -726,6 +805,85 @@
 
 .ssh-app[data-theme='dark'] .hover\:bg-slate-50:hover {
   background-color: #1e293b;
+}
+
+/* Only pale hover surfaces need remapping: filled action buttons use their
+ * own darker hover shades and must remain untouched. */
+.ssh-app[data-theme='dark'] .hover\:bg-slate-100:hover {
+  background-color: #334155;
+}
+
+.ssh-app[data-theme='dark'] .hover\:bg-teal-50:hover,
+.ssh-app[data-theme='dark'] .hover\:bg-teal-100:hover {
+  background-color: rgb(13 148 136 / 0.24);
+}
+
+.ssh-app[data-theme='dark'] .hover\:bg-amber-50:hover,
+.ssh-app[data-theme='dark'] .hover\:bg-amber-100:hover {
+  background-color: rgb(245 158 11 / 0.22);
+}
+
+.ssh-app[data-theme='dark'] .hover\:bg-rose-100:hover {
+  background-color: rgb(244 63 94 / 0.22);
+}
+
+/* Keep pale state utilities dark too. Base bg/border/ring mappings do not
+ * override state variants, which Tailwind applies on the focused/hovered node. */
+.ssh-app[data-theme='dark'] .focus\:bg-white:focus {
+  background-color: #0f172a;
+}
+
+.ssh-app[data-theme='dark'] .disabled\:bg-slate-100:disabled {
+  background-color: #1e293b;
+}
+
+.ssh-app[data-theme='dark'] .focus\:ring-teal-100:focus,
+.ssh-app[data-theme='dark'] .focus-visible\:ring-teal-100:focus-visible,
+.ssh-app[data-theme='dark'] .focus-visible\:ring-teal-200:focus-visible {
+  --tw-ring-color: #134e4a;
+}
+
+.ssh-app[data-theme='dark'] .focus-visible\:ring-amber-100:focus-visible,
+.ssh-app[data-theme='dark'] .focus-visible\:ring-amber-200:focus-visible {
+  --tw-ring-color: #78350f;
+}
+
+.ssh-app[data-theme='dark'] .focus-visible\:ring-emerald-100:focus-visible {
+  --tw-ring-color: #064e3b;
+}
+
+.ssh-app[data-theme='dark'] .focus-visible\:ring-red-100:focus-visible,
+.ssh-app[data-theme='dark'] .focus-visible\:ring-red-200:focus-visible {
+  --tw-ring-color: #7f1d1d;
+}
+
+.ssh-app[data-theme='dark'] .hover\:border-red-200:hover,
+.ssh-app[data-theme='dark'] .hover\:border-red-300:hover {
+  border-color: #991b1b;
+}
+
+.ssh-app[data-theme='dark'] .hover\:border-teal-200:hover,
+.ssh-app[data-theme='dark'] .hover\:border-teal-300:hover {
+  border-color: #115e59;
+}
+
+.ssh-app[data-theme='dark'] .hover\:text-teal-700:hover,
+.ssh-app[data-theme='dark'] .hover\:text-teal-800:hover,
+.ssh-app[data-theme='dark'] .hover\:text-teal-900:hover {
+  color: #5eead4;
+}
+
+.ssh-app[data-theme='dark'] .hover\:text-slate-800:hover {
+  color: #e2e8f0;
+}
+
+.ssh-app[data-theme='dark'] .hover\:text-red-700:hover {
+  color: #fca5a5;
+}
+
+/* Apps removal stays understated at rest; dark mode uses a muted red hover. */
+.ssh-app[data-theme='dark'] .hover\:bg-red-50:hover {
+  background-color: rgb(239 68 68 / 0.16);
 }
 
 .ssh-app[data-theme='dark'] .hover\:bg-rose-50:hover {
@@ -1981,7 +2139,8 @@
 
 .ssh-safeshield-refresh {
   display: flex;
-  max-width: 48rem;
+  width: 27rem;
+  max-width: 100%;
   align-items: center;
   gap: 0.875rem;
   margin-top: 1rem;
@@ -2140,273 +2299,7 @@
 }
 
 
-.ssh-safeshield-license-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.85rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 1rem;
-  background: linear-gradient(135deg, #ffffff, #f8fafc 62%, #f8fafc);
-  padding: 0.95rem 1rem;
-}
 
-.ssh-safeshield-license-summary-main {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.ssh-safeshield-license-summary-status {
-  color: #64748b;
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.ssh-safeshield-license-key-mask {
-  color: #94a3b8;
-  font-size: 0.72rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-}
-
-.ssh-safeshield-license-editor {
-  display: grid;
-  gap: 0.9rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 1rem;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-  padding: 1rem;
-}
-
-.ssh-safeshield-license-editor-header {
-  display: grid;
-  gap: 0.24rem;
-}
-
-.ssh-safeshield-license-editor-label {
-  color: #334155;
-  font-size: 0.76rem;
-  font-weight: 900;
-}
-
-.ssh-safeshield-license-editor-hint {
-  color: #64748b;
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.ssh-safeshield-license-input-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.ssh-safeshield-license-input {
-  min-height: 2.85rem;
-  min-width: 0;
-  flex: 1 1 auto;
-  border: 2px solid #cbd5e1;
-  border-radius: 0.95rem;
-  background: #ffffff;
-  padding: 0.72rem 0.95rem;
-  color: #0f172a;
-  font-size: 0.9rem;
-  font-weight: 700;
-  box-shadow: inset 0 1px 2px rgba(15, 23, 43, 0.05);
-  outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
-}
-
-.ssh-safeshield-license-input::placeholder {
-  color: #94a3b8;
-}
-
-.ssh-safeshield-license-input:focus {
-  border-color: #14b8a6;
-  box-shadow: 0 0 0 4px rgba(20, 184, 166, 0.14);
-}
-
-.ssh-safeshield-license-input:disabled {
-  cursor: not-allowed;
-  background: #f8fafc;
-}
-
-.ssh-safeshield-license-secondary-action,
-.ssh-safeshield-license-primary-action,
-.ssh-safeshield-license-danger-action {
-  display: inline-flex;
-  min-height: 2.75rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  border-radius: 0.95rem;
-  padding: 0.7rem 1rem;
-  font-size: 0.82rem;
-  font-weight: 900;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.ssh-safeshield-license-secondary-action {
-  flex: none;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #334155;
-  box-shadow: 0 1px 2px rgba(15, 23, 43, 0.04);
-}
-
-.ssh-safeshield-license-secondary-action:hover {
-  border-color: #5eead4;
-  background: #f0fdfa;
-  color: #115e59;
-}
-
-.ssh-safeshield-license-primary-action {
-  border: 1px solid #0f766e;
-  background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
-  color: #ffffff;
-  box-shadow: 0 8px 18px rgba(13, 148, 136, 0.16);
-}
-
-.ssh-safeshield-license-primary-action:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 10px 22px rgba(13, 148, 136, 0.2);
-}
-
-.ssh-safeshield-license-danger-action {
-  border: 1px solid #fecaca;
-  background: #ffffff;
-  color: #b91c1c;
-}
-
-.ssh-safeshield-license-danger-action:hover {
-  border-color: #fca5a5;
-  background: #fef2f2;
-}
-
-.ssh-safeshield-license-actions {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.ssh-safeshield-license-secondary-action:focus-visible,
-.ssh-safeshield-license-primary-action:focus-visible,
-.ssh-safeshield-license-danger-action:focus-visible {
-  outline: 3px solid rgba(20, 184, 166, 0.16);
-  outline-offset: 2px;
-}
-
-.ssh-safeshield-license-secondary-action:disabled,
-.ssh-safeshield-license-primary-action:disabled,
-.ssh-safeshield-license-danger-action:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-  transform: none;
-  box-shadow: none;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-summary,
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-editor {
-  border-color: #1e293b;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(15, 23, 42, 0.98));
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-summary-status,
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-editor-hint {
-  color: #94a3b8;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-key-mask {
-  color: #64748b;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-editor-label {
-  color: #e2e8f0;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-input {
-  border-color: #334155;
-  background: #020617;
-  color: #f8fafc;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-input::placeholder {
-  color: #64748b;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-input:focus {
-  border-color: #2dd4bf;
-  box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.14);
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-input:disabled {
-  background: #0f172a;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-secondary-action {
-  border-color: #334155;
-  background: #0f172a;
-  color: #cbd5e1;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-secondary-action:hover {
-  border-color: #2dd4bf;
-  background: rgba(13, 148, 136, 0.16);
-  color: #ccfbf1;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-primary-action {
-  border-color: #14b8a6;
-  background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
-  box-shadow: 0 10px 22px rgba(20, 184, 166, 0.18);
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-danger-action {
-  border-color: rgba(239, 68, 68, 0.22);
-  background: rgba(127, 29, 29, 0.08);
-  color: #fca5a5;
-}
-
-.ssh-app[data-theme='dark'] .ssh-safeshield-license-danger-action:hover {
-  border-color: rgba(252, 165, 165, 0.28);
-  background: rgba(127, 29, 29, 0.14);
-}
-
-@media (max-width: 640px) {
-  .ssh-safeshield-license-summary {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .ssh-safeshield-license-key-mask {
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-
-}
-
-@media (min-width: 640px) {
-  .ssh-safeshield-license-input-row {
-    flex-direction: row;
-  }
-
-  .ssh-safeshield-license-secondary-action {
-    min-width: 9.5rem;
-  }
-
-  .ssh-safeshield-license-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @keyframes ssh-safeshield-refresh-loader-rotate {
   to {
     transform: rotate(270deg);
@@ -2418,3 +2311,946 @@
     animation: none;
   }
 }
+
+/* Dashboard account notice: explicit colors for the ShadowRoot theme system.
+ * Avoid mixing Tailwind dark: variants with [data-theme] overrides. */
+.ssh-dashboard-account-banner {
+  border-color: #99e8df;
+  background: #f0fdfa;
+}
+
+.ssh-dashboard-account-banner-icon {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.ssh-dashboard-account-banner-title {
+  color: #0f172a;
+}
+
+.ssh-dashboard-account-banner-description {
+  color: #475569;
+}
+
+.ssh-dashboard-account-banner-badge {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ssh-dashboard-account-banner-action {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.ssh-dashboard-account-banner-action:hover {
+  background: #115e59;
+  color: #ffffff;
+}
+
+.ssh-dashboard-account-banner-action:focus-visible {
+  outline-color: #0d9488;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner {
+  border-color: #115e59;
+  background: #102927;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner-icon {
+  background: #134e4a;
+  color: #99f6e4;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner-title {
+  color: #f1f5f9;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner-description {
+  color: #cbd5e1;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner-badge {
+  background: #78350f;
+  color: #fde68a;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner-action {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.ssh-app[data-theme='dark'] .ssh-dashboard-account-banner-action:hover {
+  background: #0d9488;
+}
+
+/* A compact action-required indicator, shared by desktop and mobile navigation. */
+.ssh-account-nav-dot {
+  display: block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-left: auto;
+  border-radius: 50%;
+  background-color: #d97706;
+  box-shadow: 0 0 0 2px var(--ssh-account-dot-ring, #fff);
+}
+.ssh-account-nav-dot-collapsed {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  margin-left: 0;
+}
+.ssh-app[data-theme='dark'] .ssh-account-nav-dot {
+  background-color: #fbbf24;
+  --ssh-account-dot-ring: #0f172a;
+}
+
+/* Apps storage: a small SVG donut, without Chart.js or expensive redraws. */
+.ssh-apps-storage-track,
+.ssh-apps-storage-free {
+  fill: none;
+  stroke-width: 9;
+}
+
+.ssh-apps-storage-track { stroke: #e2e8f0; }
+.ssh-apps-storage-free {
+  stroke: #0d9488;
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+}
+.ssh-apps-storage-ring[data-level='warning'] .ssh-apps-storage-free { stroke: #d97706; }
+.ssh-apps-storage-ring[data-level='critical'] .ssh-apps-storage-free { stroke: #e11d48; }
+.ssh-app[data-theme='dark'] .ssh-apps-storage-track { stroke: #334155; }
+.ssh-app[data-theme='dark'] .ssh-apps-storage-free { stroke: #2dd4bf; }
+.ssh-app[data-theme='dark'] .ssh-apps-storage-ring[data-level='warning'] .ssh-apps-storage-free { stroke: #fbbf24; }
+.ssh-app[data-theme='dark'] .ssh-apps-storage-ring[data-level='critical'] .ssh-apps-storage-free { stroke: #fb7185; }
+
+/* Identical low-space warnings in Apps and Dashboard, including the capacity label. */
+.ssh-apps-storage-card[data-level='warning'] .ssh-apps-storage-available,
+.ssh-dashboard-storage-card[data-level='warning'] .ssh-apps-storage-available { color: #b45309; }
+.ssh-apps-storage-card[data-level='critical'] .ssh-apps-storage-available,
+.ssh-dashboard-storage-card[data-level='critical'] .ssh-apps-storage-available { color: #be123c; }
+.ssh-app[data-theme='dark'] .ssh-apps-storage-card[data-level='warning'] .ssh-apps-storage-available,
+.ssh-app[data-theme='dark'] .ssh-dashboard-storage-card[data-level='warning'] .ssh-apps-storage-available { color: #fbbf24; }
+.ssh-app[data-theme='dark'] .ssh-apps-storage-card[data-level='critical'] .ssh-apps-storage-available,
+.ssh-app[data-theme='dark'] .ssh-dashboard-storage-card[data-level='critical'] .ssh-apps-storage-available { color: #fb7185; }
+
+/* First-party publishing is distinct from the verification shared by all approved Apps. */
+.ssh-apps-official-badge {
+  border-color: #99f6e4;
+  background: #f0fdfa;
+  color: #0f766e;
+}
+.ssh-app[data-theme='dark'] .ssh-apps-official-badge {
+  border-color: #115e59;
+  background: #042f2e;
+  color: #5eead4;
+}
+
+/* Apps cards: installed is a quiet state, updates are an amber action. */
+.ssh-apps-installed-badge {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+}
+.ssh-apps-update-badge {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+}
+.ssh-apps-update-button {
+  border-color: #d97706;
+  background: #d97706;
+  color: #fff;
+}
+.ssh-apps-update-button:hover:not(:disabled) { background: #b45309; border-color: #b45309; }
+.ssh-apps-update-button:focus-visible { outline: 2px solid #d97706; outline-offset: 2px; }
+.ssh-app[data-theme='dark'] .ssh-apps-installed-badge {
+  border-color: #475569;
+  background: #1e293b;
+  color: #cbd5e1;
+}
+.ssh-app[data-theme='dark'] .ssh-apps-update-badge {
+  border-color: #92400e;
+  background: #451a03;
+  color: #fcd34d;
+}
+.ssh-app[data-theme='dark'] .ssh-apps-update-button {
+  border-color: #b45309;
+  background: #b45309;
+  color: #fff;
+}
+.ssh-app[data-theme='dark'] .ssh-apps-update-button:hover:not(:disabled) {
+  background: #d97706;
+  border-color: #d97706;
+}
+
+/* Apps deep-link highlight: guide visitors without hiding other approved apps. */
+.ssh-apps-highlight-card {
+  border-color: #0d9488;
+  box-shadow: 0 0 0 2px #14b8a633, 0 8px 28px #0d94881c;
+  scroll-margin-top: 6rem;
+  animation: ssh-apps-highlight-pulse 1.2s ease-out 2;
+}
+.ssh-apps-highlight-label {
+  color: #0f766e;
+  background: #ccfbf1;
+  border: 1px solid #5eead4;
+}
+.ssh-app[data-theme='dark'] .ssh-apps-highlight-card {
+  border-color: #2dd4bf;
+  box-shadow: 0 0 0 2px #2dd4bf36, 0 10px 28px #02061775;
+}
+.ssh-app[data-theme='dark'] .ssh-apps-highlight-label {
+  color: #5eead4;
+  background: #042f2e;
+  border-color: #0f766e;
+}
+@keyframes ssh-apps-highlight-pulse {
+  0%, 100% { outline: 0 solid #14b8a600; }
+  40% { outline: 5px solid #14b8a63d; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ssh-apps-highlight-card { animation: none; }
+}
+
+/* Smart home first-use illustration. Pure SVG/CSS: no third-party assets,
+ * polling, large shaders or JavaScript-driven animation on the router. */
+.ssh-home-onboarding {
+  display: grid;
+  gap: 1rem;
+}
+
+.ssh-home-welcome {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .88fr);
+  align-items: stretch;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 365px;
+  border: 1px solid #c4ebe7;
+  border-radius: 1.4rem;
+  background: radial-gradient(ellipse at 75% 40%, #d8f7ef 0%, transparent 49%), linear-gradient(115deg, #f7fffd 0%, #eaf5f8 100%);
+  color: #0f172a;
+}
+
+.ssh-home-copy {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(1.4rem, 3.3vw, 2.7rem);
+}
+
+.ssh-home-brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+  color: #0f766e;
+  font-size: .65rem;
+  font-weight: 900;
+  letter-spacing: .14em;
+}
+
+.ssh-home-brand-mark {
+  display: grid;
+  width: 1.85rem;
+  height: 1.85rem;
+  place-items: center;
+  border: 1px solid #99dcd7;
+  border-radius: .65rem;
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.ssh-home-brand-divider {
+  height: .75rem;
+  border-left: 1px solid #92cbc5;
+}
+
+.ssh-home-stage-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  margin-top: 2.1rem;
+  padding: .4rem .75rem;
+  border: 1px solid #99e3d8;
+  border-radius: 100px;
+  background: #e0faf3;
+  color: #0f766e;
+  font-size: .72rem;
+  font-weight: 800;
+}
+
+.ssh-home-status-dot {
+  width: .45rem;
+  height: .45rem;
+  border-radius: 50%;
+  background: #14b8a6;
+  box-shadow: 0 0 0 3px rgb(20 184 166 / .12);
+}
+
+/* The decorative status indicator must not imply that unavailable or broken
+ * services are healthy. Stage colors supplement, never replace, the text. */
+.ssh-home-onboarding[data-stage='unavailable'] .ssh-home-stage-label,
+.ssh-home-onboarding[data-stage='repair'] .ssh-home-stage-label {
+  border-color: #eecf91;
+  background: #fff8e8;
+  color: #925a13;
+}
+.ssh-home-onboarding[data-stage='unavailable'] .ssh-home-status-dot,
+.ssh-home-onboarding[data-stage='repair'] .ssh-home-status-dot {
+  background: #e6a23c;
+  box-shadow: 0 0 0 3px rgb(230 162 60 / .13);
+}
+.ssh-home-onboarding[data-stage='service-error'] .ssh-home-status-dot {
+  background: #f87171;
+  box-shadow: 0 0 0 3px rgb(248 113 113 / .13);
+}
+
+.ssh-home-eyebrow {
+  margin: 1.25rem 0 .4rem;
+  color: #0f766e;
+  font-size: .71rem;
+  font-weight: 800;
+  letter-spacing: .13em;
+}
+
+.ssh-home-title {
+  max-width: 20ch;
+  margin: 0;
+  color: #0f172a;
+  font-size: clamp(1.55rem, 2.5vw, 2.25rem);
+  font-weight: 900;
+  line-height: 1.26;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+
+.ssh-home-description {
+  max-width: 38rem;
+  margin: .95rem 0 0;
+  color: #475569;
+  font-size: .875rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.ssh-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+  margin-top: 1.75rem;
+}
+
+.ssh-home-primary,
+.ssh-home-secondary {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  padding: .7rem 1.05rem;
+  border-radius: .8rem;
+  font-size: .8rem;
+  font-weight: 800;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.ssh-home-primary {
+  border: 1px solid #0d9488;
+  background: #0f766e;
+  box-shadow: 0 8px 20px rgb(13 148 136 / .14);
+  color: #fff;
+}
+
+.ssh-home-primary:hover { background: #115e59; transform: translateY(-1px); }
+.ssh-home-secondary { border: 1px solid #b3d6d7; background: rgb(255 255 255 / .65); color: #164e63; }
+.ssh-home-secondary:hover { background: #fff; border-color: #0d9488; }
+.ssh-home-primary:focus-visible,
+.ssh-home-secondary:focus-visible { outline: 2px solid #0d9488; outline-offset: 3px; }
+.ssh-home-action-note { margin: 1.05rem 0 0; color: #64748b; font-size: .72rem; line-height: 1.65; }
+
+.ssh-home-visual {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+  padding: 1.25rem clamp(1rem, 2vw, 1.75rem) 1rem 0;
+}
+
+.ssh-home-scene {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 260px;
+  overflow: hidden;
+  place-items: center;
+  border: 1px solid rgb(94 234 212 / .16);
+  border-radius: 1.25rem;
+  background: radial-gradient(circle at 50% 40%, #183f4e 0, #10243a 47%, #08182b 100%);
+  box-shadow: 0 16px 42px rgb(15 23 42 / .13), inset 0 1px rgb(255 255 255 / .08);
+}
+
+.ssh-home-scene-grid {
+  position: absolute;
+  inset: 0;
+  opacity: .23;
+  background-image: linear-gradient(rgb(45 212 191 / .24) 1px, transparent 1px), linear-gradient(90deg, rgb(45 212 191 / .24) 1px, transparent 1px);
+  background-size: 31px 31px;
+  mask-image: radial-gradient(ellipse, #000 20%, transparent 77%);
+}
+
+.ssh-home-scene-svg { position: relative; width: 100%; max-width: 520px; height: auto; }
+.ssh-home-scene-caption { position: absolute; right: 1rem; bottom: .8rem; color: #74cfc6; font-size: .55rem; font-weight: 800; letter-spacing: .17em; opacity: .83; }
+.ssh-home-visual-note { margin: .6rem 0 0; color: #64748b; font-size: .65rem; line-height: 1.5; text-align: center; }
+
+.ssh-home-light-float { animation: ssh-home-float 5s ease-in-out infinite; transform-origin: 260px 150px; }
+.ssh-home-light-glow { animation: ssh-home-glow 4s ease-in-out infinite; transform-origin: 260px 144px; }
+.ssh-home-hub-float { animation: ssh-home-float 6s ease-in-out infinite reverse; }
+.ssh-home-hub-led { animation: ssh-home-glow 3s ease-in-out infinite; transform-origin: 202px 270px; }
+.ssh-home-orbit-left { animation: ssh-home-float 5.5s ease-in-out infinite; }
+.ssh-home-orbit-right { animation: ssh-home-float 5.5s ease-in-out infinite reverse; }
+.ssh-home-sparkle { animation: ssh-home-twinkle 3.5s ease-in-out infinite alternate; }
+
+@keyframes ssh-home-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes ssh-home-glow { 0%, 100% { opacity: .7; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.05); } }
+@keyframes ssh-home-twinkle { 0%, 100% { opacity: .38; } 50% { opacity: 1; } }
+
+.ssh-home-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
+.ssh-home-feature {
+  display: flex;
+  align-items: flex-start;
+  gap: .9rem;
+  min-width: 0;
+  padding: 1.15rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  background: #fff;
+}
+.ssh-home-feature-icon { display: grid; width: 2.7rem; height: 2.7rem; flex: 0 0 2.7rem; place-items: center; border-radius: .85rem; background: #e8faf6; color: #0f766e; }
+.ssh-home-feature h3 { margin: 0; color: #0f172a; font-size: .83rem; font-weight: 800; line-height: 1.5; }
+.ssh-home-feature p { margin: .4rem 0 0; color: #64748b; font-size: .73rem; line-height: 1.65; }
+
+.ssh-home-steps { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 2fr); align-items: center; gap: 1.2rem; padding: 1.25rem 1.45rem; border: 1px solid #e2e8f0; border-radius: 1rem; background: #fff; }
+.ssh-home-steps-eyebrow { color: #0f766e; font-size: .64rem; font-weight: 900; letter-spacing: .15em; }
+.ssh-home-steps-heading h3 { margin: .35rem 0 0; color: #0f172a; font-size: .94rem; font-weight: 850; }
+.ssh-home-step-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.ssh-home-step { position: relative; display: flex; align-items: flex-start; gap: .65rem; min-width: 0; }
+.ssh-home-step-number { color: #0d9488; font-size: .84rem; font-weight: 900; font-variant-numeric: tabular-nums; }
+.ssh-home-step strong { display: block; color: #0f172a; font-size: .77rem; line-height: 1.5; }
+.ssh-home-step p { margin: .2rem 0 0; color: #64748b; font-size: .67rem; line-height: 1.5; }
+.ssh-home-step-arrow { position: absolute; top: .1rem; right: .1rem; color: #94a3b8; }
+
+.ssh-app[data-theme='dark'] .ssh-home-welcome {
+  border-color: #203448;
+  background: radial-gradient(ellipse at 81% 31%, rgb(13 148 136 / .16), transparent 52%), linear-gradient(115deg, #101b2f 0%, #0e182c 100%);
+}
+.ssh-app[data-theme='dark'] .ssh-home-brand { color: #5eead4; }
+.ssh-app[data-theme='dark'] .ssh-home-brand-mark { border-color: #165e5b; background: #163a41; color: #5eead4; }
+.ssh-app[data-theme='dark'] .ssh-home-brand-divider { border-color: #2d5360; }
+.ssh-app[data-theme='dark'] .ssh-home-stage-label { border-color: #185b59; background: #113937; color: #99f6e4; }
+.ssh-app[data-theme='dark'] .ssh-home-eyebrow { color: #5eead4; }
+.ssh-app[data-theme='dark'] .ssh-home-title { color: #f8fafc; }
+.ssh-app[data-theme='dark'] .ssh-home-description { color: #b9c9d9; }
+.ssh-app[data-theme='dark'] .ssh-home-secondary { border-color: #35445d; background: #17253b; color: #e2e8f0; }
+.ssh-app[data-theme='dark'] .ssh-home-secondary:hover { border-color: #14b8a6; background: #20344c; }
+.ssh-app[data-theme='dark'] .ssh-home-action-note,
+.ssh-app[data-theme='dark'] .ssh-home-visual-note { color: #94a3b8; }
+.ssh-app[data-theme='dark'] .ssh-home-feature,
+.ssh-app[data-theme='dark'] .ssh-home-steps { border-color: #1e3048; background: #0f1a2d; }
+.ssh-app[data-theme='dark'] .ssh-home-feature-icon { background: #123b3c; color: #5eead4; }
+.ssh-app[data-theme='dark'] .ssh-home-feature h3,
+.ssh-app[data-theme='dark'] .ssh-home-steps-heading h3,
+.ssh-app[data-theme='dark'] .ssh-home-step strong { color: #e9f2f8; }
+.ssh-app[data-theme='dark'] .ssh-home-feature p,
+.ssh-app[data-theme='dark'] .ssh-home-step p { color: #9aafc3; }
+.ssh-app[data-theme='dark'] .ssh-home-steps-eyebrow,
+.ssh-app[data-theme='dark'] .ssh-home-step-number { color: #5eead4; }
+
+.ssh-app[data-theme='dark'] .ssh-home-onboarding[data-stage='unavailable'] .ssh-home-stage-label,
+.ssh-app[data-theme='dark'] .ssh-home-onboarding[data-stage='repair'] .ssh-home-stage-label {
+  border-color: #72551f;
+  background: #3a2d1c;
+  color: #fcd34d;
+}
+
+@media (max-width: 900px) {
+  .ssh-home-welcome { grid-template-columns: minmax(0, 1fr) minmax(0, .72fr); }
+  .ssh-home-steps { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .ssh-home-welcome { grid-template-columns: minmax(0, 1fr); }
+  .ssh-home-copy { padding: 1.4rem 1.3rem 1rem; }
+  .ssh-home-stage-label { margin-top: 1.4rem; }
+  .ssh-home-visual { padding: .5rem 1.15rem 1.15rem; }
+  .ssh-home-scene { min-height: 190px; max-height: 280px; }
+  .ssh-home-scene-svg { max-height: 275px; }
+  .ssh-home-features { grid-template-columns: 1fr; }
+  .ssh-home-feature { padding: 1rem; }
+  .ssh-home-step-list { grid-template-columns: 1fr; }
+  .ssh-home-step-arrow { display: none; }
+  .ssh-home-steps { padding: 1.15rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ssh-home-light-float,
+  .ssh-home-light-glow,
+  .ssh-home-hub-float,
+  .ssh-home-hub-led,
+  .ssh-home-orbit-left,
+  .ssh-home-orbit-right,
+  .ssh-home-sparkle { animation: none; }
+  .ssh-home-primary,
+  .ssh-home-secondary { transition: none; }
+  .ssh-home-primary:hover { transform: none; }
+}
+
+/* SmartHome is a compact control surface, not a Tailwind palette preview.
+ * The app's global dark mapper only recognizes some exact utility tokens;
+ * use semantic variables here so fractional opacity utilities can never
+ * produce pale cards with white text when the theme changes. */
+.ssh-smart-home {
+  --home-surface: #ffffff;
+  --home-surface-soft: #f8fafc;
+  --home-border: #e2e8f0;
+  --home-foreground: #0f172a;
+  --home-muted: #64748b;
+  --home-accent: #0f766e;
+  --home-positive: #0f766e;
+  --home-soft-accent: #f0fdfa;
+  --home-badge-border: #99f6e4;
+  --home-temperature: #eff6ff;
+  --home-temperature-line: #dbeafe;
+  --home-humidity: #f0fdfa;
+  --home-humidity-line: #ccfbf1;
+  --home-battery: #f8fafc;
+  --home-battery-line: #e2e8f0;
+  --home-hero: #ffffff;
+  --home-hero-surface: #f8fafc;
+  --home-hero-line: #e2e8f0;
+  --home-hero-foreground: #0f172a;
+  --home-hero-muted: #64748b;
+}
+
+.ssh-app[data-theme='dark'] .ssh-smart-home {
+  --home-surface: #0f172a;
+  --home-surface-soft: #111e32;
+  --home-border: #29384d;
+  --home-foreground: #f8fafc;
+  --home-muted: #9db0c7;
+  --home-accent: #5eead4;
+  --home-positive: #5eead4;
+  --home-soft-accent: #113b3c;
+  --home-badge-border: #115e59;
+  --home-temperature: #112a42;
+  --home-temperature-line: #194361;
+  --home-humidity: #103837;
+  --home-humidity-line: #1c5550;
+  --home-battery: #1b2940;
+  --home-battery-line: #34465d;
+  --home-hero: #111b2d;
+  --home-hero-surface: #19263b;
+  --home-hero-line: #2b3d53;
+  --home-hero-foreground: #f8fafc;
+  --home-hero-muted: #9db0c7;
+}
+
+.ssh-smart-home .ssh-home-panel,
+.ssh-smart-home .ssh-home-device-card {
+  min-width: 0;
+  border: 1px solid var(--home-border);
+  background-color: var(--home-surface);
+  color: var(--home-foreground);
+  border-radius: 1.25rem;
+  box-shadow: 0 5px 20px rgb(15 23 42 / 0.035);
+}
+
+.ssh-smart-home .ssh-home-hero {
+  min-width: 0;
+  border: 1px solid var(--home-hero-line);
+  border-radius: 1.25rem;
+  background: var(--home-hero);
+  color: var(--home-hero-foreground);
+  box-shadow: 0 4px 18px rgb(15 23 42 / 0.035);
+}
+
+.ssh-smart-home .ssh-home-hero-icon,
+.ssh-smart-home .ssh-home-switch-meta,
+.ssh-smart-home .ssh-home-overview-stat {
+  border: 1px solid var(--home-hero-line);
+  background-color: var(--home-hero-surface);
+}
+
+.ssh-smart-home .ssh-home-hero-icon { color: var(--home-accent); }
+.ssh-smart-home .ssh-home-kicker,
+.ssh-smart-home .ssh-home-healthy { color: var(--home-positive); }
+.ssh-smart-home .ssh-home-warning { color: #e11d48; }
+.ssh-app[data-theme='dark'] .ssh-smart-home .ssh-home-warning { color: #fda4af; }
+.ssh-smart-home .ssh-home-hero-title { color: var(--home-hero-foreground); }
+.ssh-smart-home .ssh-home-hero-copy { color: var(--home-hero-muted); }
+.ssh-smart-home .ssh-home-overview-stat { border-radius: 0.9rem; min-width: 0; }
+
+.ssh-smart-home .ssh-home-device-grid { align-items: start; }
+.ssh-smart-home .ssh-home-device-card { overflow: visible; }
+.ssh-smart-home .ssh-home-sensor { overflow: hidden; }
+.ssh-smart-home .ssh-home-sensor-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  border-bottom: 1px solid var(--home-border);
+}
+.ssh-smart-home .ssh-home-device-icon {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  place-items: center;
+  border-radius: 0.85rem;
+  background-color: var(--home-soft-accent);
+  color: var(--home-accent);
+}
+.ssh-smart-home .ssh-home-device-title {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--home-foreground);
+  font-size: 0.93rem;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.ssh-smart-home .ssh-home-device-subtitle,
+.ssh-smart-home .ssh-home-sensor-note { color: var(--home-muted); }
+.ssh-smart-home .ssh-home-device-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.ssh-smart-home .ssh-home-status-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--home-badge-border);
+  border-radius: 999px;
+  padding: 0.24rem 0.5rem;
+  background-color: var(--home-soft-accent);
+  color: var(--home-accent);
+  font-size: 0.68rem;
+  line-height: 1.2;
+  font-weight: 750;
+}
+.ssh-smart-home .ssh-home-status-pill[data-tone='pending'] {
+  border-color: #fcd34d;
+  color: #92400e;
+  background-color: #fffbeb;
+}
+.ssh-app[data-theme='dark'] .ssh-smart-home .ssh-home-status-pill[data-tone='pending'] {
+  border-color: #854d0e;
+  color: #fde68a;
+  background-color: #422006;
+}
+.ssh-smart-home .ssh-home-status-pill[data-tone='inactive'] {
+  border-color: var(--home-border);
+  color: var(--home-muted);
+  background-color: var(--home-surface-soft);
+}
+.ssh-smart-home .ssh-home-sensor-body { padding: 1rem 1.1rem; }
+.ssh-smart-home .ssh-home-sensor-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+.ssh-smart-home .ssh-home-sensor-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.9rem 0.75rem;
+  border: 1px solid var(--home-battery-line);
+  border-radius: 0.9rem;
+  background-color: var(--home-battery);
+}
+.ssh-smart-home .ssh-home-sensor-metric[data-kind='temperature'] {
+  border-color: var(--home-temperature-line);
+  background-color: var(--home-temperature);
+}
+.ssh-smart-home .ssh-home-sensor-metric[data-kind='humidity'] {
+  border-color: var(--home-humidity-line);
+  background-color: var(--home-humidity);
+}
+.ssh-smart-home .ssh-home-metric-label {
+  color: var(--home-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.ssh-smart-home .ssh-home-metric-number {
+  display: block;
+  min-width: 0;
+  color: var(--home-foreground);
+  font-size: clamp(1.12rem, 1.8vw, 1.7rem);
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ssh-smart-home .ssh-home-sensor-last-seen {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+  color: var(--home-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.ssh-smart-home .ssh-home-sensor-dot {
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--home-positive);
+}
+.ssh-smart-home .ssh-home-sensor-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+.ssh-smart-home .ssh-home-sensor-help {
+  margin-top: 0.85rem;
+  padding: 0.85rem;
+  border: 1px solid var(--home-badge-border);
+  border-radius: 0.85rem;
+  background-color: var(--home-soft-accent);
+  color: var(--home-foreground);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+.ssh-smart-home .ssh-home-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--home-border);
+}
+.ssh-smart-home .ssh-home-discovery-guide,
+.ssh-smart-home .ssh-home-empty,
+.ssh-smart-home .ssh-home-candidate {
+  border: 1px solid var(--home-border);
+  background-color: var(--home-surface-soft);
+  color: var(--home-foreground);
+}
+.ssh-smart-home .ssh-home-empty { border-style: dashed; color: var(--home-muted); }
+.ssh-smart-home .ssh-home-discovery-guide > summary { color: var(--home-foreground); }
+
+@media (max-width: 520px) {
+  .ssh-smart-home .ssh-home-sensor-header { align-items: flex-start; }
+  .ssh-smart-home .ssh-home-sensor-metrics { gap: 0.45rem; }
+  .ssh-smart-home .ssh-home-sensor-metric { padding: 0.7rem 0.55rem; }
+  .ssh-smart-home .ssh-home-metric-number { font-size: clamp(0.98rem, 4vw, 1.28rem); }
+}
+
+/* At phone widths below 380px keep the larger temperature value readable:
+ * the battery moves to its own row instead of clipping the measurement. */
+@media (max-width: 380px) {
+  .ssh-smart-home .ssh-home-sensor-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ssh-smart-home .ssh-home-sensor-metric[data-kind='battery'] {
+    grid-column: 1 / -1;
+  }
+  .ssh-smart-home .ssh-home-metric-number {
+    font-size: 1.2rem;
+  }
+}
+
+/* Smart Home inventory controls and multi-device density. All colors inherit
+ * semantic tokens from .ssh-smart-home (including dark mode). */
+.ssh-smart-home .ssh-home-collection-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--home-border);
+  border-radius: 1.15rem;
+  background: var(--home-surface);
+  color: var(--home-foreground);
+}
+.ssh-smart-home .ssh-home-collection-heading { display: flex; gap: 0.65rem; align-items: baseline; min-width: 0; }
+.ssh-smart-home .ssh-home-collection-heading strong { font-size: 0.9rem; font-weight: 800; }
+.ssh-smart-home .ssh-home-collection-heading span { font-size: 0.72rem; color: var(--home-muted); }
+.ssh-smart-home .ssh-home-collection-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.ssh-smart-home .ssh-home-room-filter,
+.ssh-smart-home .ssh-home-room-picker { display: flex; align-items: center; gap: 0.55rem; color: var(--home-muted); font-size: 0.75rem; font-weight: 700; }
+.ssh-smart-home .ssh-home-room-picker { flex-direction: column; align-items: stretch; gap: 0.3rem; }
+.ssh-smart-home .ssh-home-room-filter > div,
+.ssh-smart-home .ssh-home-room-picker > div {
+  min-width: 7rem;
+}
+.ssh-smart-home .ssh-home-room-filter .ssh-custom-select-trigger,
+.ssh-smart-home .ssh-home-room-picker .ssh-custom-select-trigger {
+  min-width: 7rem;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--home-border);
+  border-radius: 0.7rem;
+  background: var(--home-surface);
+  color: var(--home-foreground);
+  font-size: 0.8rem;
+}
+.ssh-smart-home .ssh-home-view-switch {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border: 1px solid var(--home-border);
+  border-radius: 0.8rem;
+  background: var(--home-surface-soft);
+}
+.ssh-smart-home .ssh-home-view-switch button {
+  min-width: 2.8rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: transparent;
+  color: var(--home-muted);
+  font-size: 0.75rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+.ssh-smart-home .ssh-home-view-switch button[aria-pressed='true'] {
+  background: var(--home-soft-accent);
+  color: var(--home-accent);
+  box-shadow: inset 0 0 0 1px var(--home-badge-border);
+}
+.ssh-smart-home .ssh-home-room-filter .ssh-custom-select-trigger:focus-visible,
+.ssh-smart-home .ssh-home-room-picker .ssh-custom-select-trigger:focus-visible,
+.ssh-smart-home .ssh-home-view-switch button:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 2px; }
+.ssh-smart-home .ssh-home-room-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 0 0.65rem;
+  color: var(--home-foreground);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+.ssh-smart-home .ssh-home-room-heading span,
+.ssh-smart-home .ssh-home-group-empty { font-size: 0.75rem; font-weight: 500; color: var(--home-muted); }
+.ssh-smart-home .ssh-home-group-empty {
+  margin: 0;
+  padding: 1rem;
+  border: 1px dashed var(--home-border);
+  border-radius: 0.85rem;
+  background: var(--home-surface-soft);
+}
+.ssh-smart-home .ssh-home-light-compact {
+  min-width: 0;
+  padding: 0.85rem 1rem;
+}
+.ssh-smart-home .ssh-home-light-compact-main { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.ssh-smart-home .ssh-home-light-compact-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--home-border);
+}
+.ssh-smart-home .ssh-home-light-compact-status { flex: 1 1 auto; color: var(--home-muted); font-size: 0.72rem; }
+.ssh-smart-home .ssh-home-sensor[data-density='compact'] .ssh-home-sensor-header { padding: 0.75rem 0.9rem; }
+.ssh-smart-home .ssh-home-sensor[data-density='compact'] .ssh-home-sensor-body { padding: 0.75rem 0.9rem; }
+.ssh-smart-home .ssh-home-sensor[data-density='compact'] .ssh-home-sensor-metric { padding: 0.65rem; gap: 0.2rem; }
+.ssh-smart-home .ssh-home-sensor[data-density='compact'] .ssh-home-metric-number { font-size: clamp(1.1rem, 2.5vw, 1.45rem); }
+.ssh-smart-home .ssh-home-sensor[data-density='compact'] .ssh-home-sensor-last-seen { margin-top: 0.7rem; }
+.ssh-smart-home .ssh-home-sensor[data-density='compact'] .ssh-home-card-actions { margin-top: 0.7rem; padding-top: 0.7rem; }
+@media (max-width: 520px) {
+  .ssh-smart-home .ssh-home-collection-heading { flex-basis: 100%; }
+  .ssh-smart-home .ssh-home-collection-controls { width: 100%; justify-content: space-between; }
+  .ssh-smart-home .ssh-home-light-compact-actions { gap: 0.35rem; }
+}
+/* Management menu must remain visible outside a compact battery-sensor card. */
+.ssh-smart-home .ssh-home-sensor { overflow: visible; }
+.ssh-smart-home .ssh-home-sensor-header { border-radius: 1.2rem 1.2rem 0 0; }
+
+/* Global Smart Home quick-reading: the icon/text colors are owned by the
+ * component, not Tailwind's broad dark-mode utility remapping. */
+.ssh-header-sensor {
+  display: none;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.5rem;
+  padding: 0 0.7rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 160ms, background-color 160ms;
+}
+.ssh-header-sensor:hover { border-color: #5eead4; background: #f0fdfa; }
+.ssh-header-sensor:focus-visible { outline: 2px solid #0d9488; outline-offset: 3px; }
+.ssh-header-sensor-icon { width: 1rem; height: 1rem; color: #0f9488; flex: none; }
+.ssh-header-sensor-number { font-variant-numeric: tabular-nums; }
+.ssh-header-sensor-divider { width: 1px; height: 1rem; margin: 0 0.3rem; background: #cbd5e1; }
+.ssh-header-sensor[data-stale='true'] { opacity: 0.65; }
+.ssh-app[data-theme='dark'] .ssh-header-sensor {
+  border-color: #334155;
+  background: #1e293b;
+  color: #f1f5f9;
+}
+.ssh-app[data-theme='dark'] .ssh-header-sensor:hover { border-color: #14b8a6; background: #24364a; }
+.ssh-app[data-theme='dark'] .ssh-header-sensor-icon { color: #5eead4; }
+.ssh-app[data-theme='dark'] .ssh-header-sensor-divider { background: #475569; }
+@media (min-width: 768px) { .ssh-header-sensor { display: inline-flex; } }
+
+/* Smart Home Jarbis compatibility guide: same semantic colors in both themes. */
+.ssh-smart-home .ssh-home-version-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-width: 0;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--home-border);
+  border-left: 3px solid var(--home-accent);
+  border-radius: 1rem;
+  background-color: var(--home-surface);
+  color: var(--home-foreground);
+}
+.ssh-smart-home .ssh-home-version-heading { margin: 0; font-size: 0.9rem; font-weight: 800; }
+.ssh-smart-home .ssh-home-version-copy { margin: 0.4rem 0 0; font-size: 0.8rem; line-height: 1.6; }
+.ssh-smart-home .ssh-home-version-features,
+.ssh-smart-home .ssh-home-version-detail { margin: 0.35rem 0 0; color: var(--home-muted); font-size: 0.75rem; line-height: 1.55; }
+.ssh-smart-home .ssh-home-version-action {
+  display: inline-flex;
+  min-height: 2.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--home-badge-border);
+  border-radius: 0.75rem;
+  background-color: var(--home-soft-accent);
+  color: var(--home-accent);
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+.ssh-smart-home .ssh-home-version-action:hover { text-decoration: underline; }
+.ssh-smart-home .ssh-home-version-action:focus-visible { outline: 2px solid var(--home-accent); outline-offset: 3px; }

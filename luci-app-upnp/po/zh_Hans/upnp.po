@@ -1,271 +1,333 @@
-#
-# Yangfl <mmyangfl@gmail.com>, 2018.
-#
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
-"Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2009-06-10 03:40+0200\n"
-"PO-Revision-Date: 2026-05-02 12:02+0000\n"
-"Last-Translator: 大王叫我来巡山 "
-"<hamburger2048@users.noreply.hosted.weblate.org>\n"
-"Language-Team: Chinese (Simplified Han script) <https://hosted.weblate.org/"
-"projects/openwrt/luciapplicationsupnp/zh_Hans/>\n"
-"Language: zh_Hans\n"
-"MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=1; plural=0;\n"
-"X-Generator: Weblate 5.17.1\n"
+"Language: zh_Hans\n"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:183
-msgctxt ""
-"A 900s interval will result in %s (%s = SSDP) notifications with the minimum "
-"max-age of 1800s"
-msgid ""
-"A 900s interval will result in %s notifications with the minimum max-age of "
-"1800s"
-msgstr "当通知间隔为 900 秒时，%s 通知的最小 max-age 为 1800 秒"
+msgid "UPnP IGD & PCP"
+msgstr "UPnP IGD 与 PCP"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:219
-msgid ""
-"ACL specify which client addresses and ports can be mapped, IPv6 always "
-"allowed."
-msgstr "ACL 用来限制哪些客户端地址和端口可以被映射，IPv6 始终被允许。"
+msgid "UPnP IGD & PCP/NAT-PMP"
+msgstr "UPnP IGD 与 PCP/NAT-PMP"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:238
-msgid "Action"
-msgstr "操作"
+msgid "UPnP IGD & PCP/NAT-PMP Service"
+msgstr "UPnP IGD 与 PCP/NAT-PMP 服务"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:129
-msgid "Active Service Port Maps"
-msgstr "当前生效的端口映射"
+msgctxt "%s & %s/%s (%s = UPnP IGD, %s = PCP, %s = NAT-PMP)"
+msgid "%s & %s/%s"
+msgstr "%s 与 %s/%s"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:29
+msgctxt "The %s (%s = UPnP IGD & PCP/NAT-PMP) protocols/service enable permitted devices on local networks to autonomously set up IPv4/IPv6 port maps/forwards on this router."
+msgid "The %s protocols/service enable permitted devices on local networks to autonomously set up IPv4/IPv6 port maps/forwards on this router."
+msgstr "通过 %s 协议及服务，局域网内获准的设备可在此路由器上自动配置 IPv4/IPv6 端口映射（端口转发）。"
+
+msgid "No suitable configuration was found!"
+msgstr "未找到适用的配置文件！"
+
+msgid "No suitable config (LuCI app %s) found in %s. A related package update (daemon or LuCI app) may be missing."
+msgstr "未找到适配当前前端（LuCI 应用 %s）的配置文件 %s，可能缺少后端守护进程或 LuCI 应用的相关更新。"
+
+msgid "Use the software package manager, update lists, and install the related update. Config is migrated with the daemon package update."
+msgstr "请前往软件包管理器更新软件源列表并安装相应更新。升级后端守护进程软件包时会自动迁移旧版配置。"
+
+msgid "Go to package manager…"
+msgstr "前往软件包管理器…"
+
+msgid "Active Port Maps"
+msgstr "当前活动的端口映射"
+
 msgid "Active UPnP IGD & PCP/NAT-PMP Port Maps"
-msgstr "当前生效的 UPnP IGD 和 PCP/NAT-PMP 端口映射"
+msgstr "活动的 UPnP IGD 与 PCP/NAT-PMP 端口映射"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:135
-msgid "Advanced Settings"
-msgstr "高级设置"
+msgid "Hostname"
+msgstr "主机名"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:151
-msgid "Advertise as IGDv1 (IPv4 only) device instead of IGDv2"
-msgstr "将设备标识为 IGDv1（仅IPv4）设备，而不是 IGDv2"
+msgid "IP address"
+msgstr "IP 地址"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:239
-msgid "Allow"
-msgstr "允许"
+msgid "Port"
+msgstr "内部端口"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:178
-msgid "Allow adding port maps for requesting IP addresses only"
-msgstr "‌仅允许为发起请求的 IP 地址添加端口映射"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:147
-msgid "Allow private IPv4"
-msgstr "允许 IPv4 内网地址"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:202
-msgid "Announced model number"
-msgstr "通告的设备型号"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:205
-msgid "Announced serial number"
-msgstr "通告的设备序列号"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:41
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:99
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:226
-msgid "Client Address"
-msgstr "客户端地址"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:40
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:98
-msgid "Client Name"
-msgstr "客户端名称"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:42
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:100
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:230
-msgid "Client Port"
-msgstr "客户端端口"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:224
-msgid "Comment"
-msgstr "注释"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:76
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:72
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:122
-msgid "Delete"
-msgstr "删除"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:240
-msgid "Deny"
-msgstr "拒绝"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:46
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:104
-msgid "Description"
-msgstr "描述"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:199
-msgid "Device UUID"
-msgstr "设备 UUID"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:156
-msgid "Download speed"
-msgstr "下行带宽"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:144
-msgid "Enable PCP/NAT-PMP protocols"
-msgstr "启用 PCP/NAT-PMP 协议"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:141
-msgid "Enable UPnP IGD protocol"
-msgstr "启用 UPnP IGD 协议"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:212
-msgid "Enable additional logging"
-msgstr "启用额外的日志"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:148
-msgid "Enable forwarding for private/reserved IPv4 address"
-msgstr "允许转发 IPv4 内网/保留地址"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:177
-msgid "Enable secure mode"
-msgstr "启用安全模式"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:45
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:103
-msgid "Expires"
-msgstr "剩余有效期"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:43
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:101
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:234
-msgid "External Port"
+msgid "External port"
 msgstr "外部端口"
 
-#: applications/luci-app-upnp/root/usr/share/rpcd/acl.d/luci-app-upnp.json:3
-msgid "Grant access to UPnP IGD & PCP/NAT-PMP"
-msgstr "授予访问 UPnP IGD 及 PCP/NAT-PMP 的权限"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:182
-msgid "Notify interval"
-msgstr "通知间隔"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:194
-msgid "Presentation URL"
-msgstr "服务网址"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:44
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:102
 msgid "Protocol"
 msgstr "协议"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:213
-msgid "Puts extra debugging information into the system log"
-msgstr "将额外的调试信息输出到系统日志中"
+msgid "Expires"
+msgstr "剩余有效期"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:195
-msgid "Report custom router web interface (presentation) URL"
-msgstr "自定义路由器网页界面（展示页面）网址"
+msgid "Added via / description"
+msgstr "添加方式 / 描述"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:157
-msgid "Report maximum download speed in kByte/s"
-msgstr "向客户端通告的最大下载速度 kByte/s"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:161
-msgid "Report maximum upload speed in kByte/s"
-msgstr "向客户端通告的最大上传速度 kByte/s"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:208
-msgid "Report system instead of service uptime"
-msgstr "用系统运行时间代替进程运行时间"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:189
-msgid "SOAP/HTTP port"
-msgstr "SOAP/HTTP 端口"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:168
-msgid "STUN host"
-msgstr "STUN 主机"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:172
-msgid "STUN port"
-msgstr "STUN 端口"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:218
-msgid "Service Access Control List"
-msgstr "服务访问控制列表"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:132
-msgid "Service Settings"
-msgstr "服务设置"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:134
-msgid "Service Setup"
-msgstr "常规设置"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:215
-msgid "Service lease file"
-msgstr "服务租约文件"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:138
-msgid "Start autonomous port mapping service"
-msgstr "启动自动端口映射服务"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:137
-msgid "Start service"
-msgstr "启动服务"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:88
-msgctxt ""
-"The %s (%s = UPnP IGD & PCP/NAT-PMP) protocols allow clients on the local "
-"network to configure port maps/forwards on the router autonomously."
-msgid ""
-"The %s protocols allow clients on the local network to configure port maps/"
-"forwards on the router autonomously."
-msgstr "%s 协议允许本地网络上的客户端自主配置路由器上的端口映射/转发。"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:80
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:76
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:126
-msgid "There are no active port maps."
-msgstr "当前没有生效的端口映射。"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:166
-msgid ""
-"To detect the public IPv4 address for unrestricted full-cone/one-to-one NATs"
-msgstr ""
-"检测公网 IPv4 地址，用于不受限制的全锥形（Full-cone/NAT1）/一对一 NAT 端口映"
-"射"
-
-#: applications/luci-app-upnp/root/usr/share/luci/menu.d/luci-app-upnp.json:3
-msgid "UPnP IGD & PCP"
-msgstr "UPnP IGD 和 PCP"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:87
-msgid "UPnP IGD & PCP/NAT-PMP Service"
-msgstr "UPnP IGD 和 PCP/NAT-PMP 服务"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:150
-msgid "UPnP IGDv1 compatibility mode"
-msgstr "UPnP IGDv1 兼容模式"
-
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/status/include/80_upnp.js:66
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:62
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:113
 msgid "Unknown"
 msgstr "未知"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:160
-msgid "Upload speed"
-msgstr "上行带宽"
+msgid "Delete"
+msgstr "删除"
 
-#: applications/luci-app-upnp/htdocs/luci-static/resources/view/upnp/upnp.js:164
-msgctxt "Use %s (%s = STUN)"
-msgid "Use %s"
-msgstr "使用 %s"
+msgid "Not yet deletable; UPnP IGDv2 IPv6 port maps expire sooner, have no description"
+msgstr "暂不支持手动删除；UPnP IGDv2 的 IPv6 端口映射有效期较短且不含描述信息"
+
+msgid "No active IPv4/IPv6 port maps"
+msgstr "当前没有活动的 IPv4/IPv6 端口映射"
+
+msgid "Service Settings"
+msgstr "服务设置"
+
+msgid "Service Setup"
+msgstr "服务配置"
+
+msgid "Access Control"
+msgstr "访问控制"
+
+msgid "Advanced Settings"
+msgstr "高级设置"
+
+msgid "UPnP IGD Adjustments"
+msgstr "UPnP IGD 参数调整"
+
+msgid "Enable service"
+msgstr "启用服务"
+
+msgid "Enable the autonomous port mapping service"
+msgstr "启用自动端口映射服务"
+
+msgid "Enable protocols"
+msgstr "启用协议"
+
+msgid "All protocols"
+msgstr "所有协议"
+
+msgid "UPnP IGD"
+msgstr "UPnP IGD"
+
+msgid "PCP and NAT-PMP"
+msgstr "PCP 与 NAT-PMP"
+
+msgid "Enable networks"
+msgstr "启用的内网接口"
+
+msgid "Select local/internal (LAN) network interfaces to enable the service for"
+msgstr "选择要启用此服务的本地（LAN）网络接口"
+
+msgid "UPnP IGD compatibility"
+msgstr "UPnP IGD 兼容模式"
+
+msgid "Set compatibility mode (act as device) to workaround IGDv2-incompatible clients; %s are known to only work with %s (or) <br />Emulate/report a specific/different device to workaround/support/handle/bypass/assist/mitigate... (Alternative text welcome)"
+msgstr "设置兼容模式以适配不兼容 IGDv2 的客户端（已知 %s 等客户端仅在 %s 模式下正常工作）"
+
+msgid "IGDv1 (IPv4 only)"
+msgstr "IGDv1（仅支持 IPv4）"
+
+msgid "IGDv2 (with workarounds)"
+msgstr "IGDv2（附带兼容性修正）"
+
+msgid "Access defaults"
+msgstr "默认访问策略"
+
+msgid "Set access control defaults for ports that all devices can map"
+msgstr "设置允许所有内网设备默认映射的端口范围"
+
+msgid "None / accept extra ports only"
+msgstr "无（仅允许下方额外指定的端口）"
+
+msgid "Accept ports >= 1024"
+msgstr "允许 >= 1024 的高位端口"
+
+msgid "Accept HTTP/HTTPS + ports >= 1024"
+msgstr "允许 HTTP/HTTPS 及 >= 1024 的端口"
+
+msgid "Accept HTTP/HTTPS ports"
+msgstr "仅允许 HTTP/HTTPS 端口"
+
+msgid "Accept all ports"
+msgstr "允许所有端口"
+
+msgid "Accept extra ports"
+msgstr "额外允许端口"
+
+msgid "Reject ports"
+msgstr "拒绝端口"
+
+msgid "Reject unsafe/insecure/risky FTP/Telnet/DCE/NetBIOS/SMB/RDP ports by default; overrides other settings; use %s for none"
+msgstr "默认拒绝存在安全风险的高危端口（FTP/Telnet/DCE/NetBIOS/SMB/RDP），优先级高于其他所有设置；填 %s 表示不拒绝任何端口"
+
+msgid "Check ACL"
+msgstr "启用 ACL 检查"
+
+msgid "Extend or override access defaults by device-specific permissions using the access control list (ACL)"
+msgstr "使用访问控制列表（ACL）按设备精细扩展或覆盖默认访问策略"
+
+msgid "Sequence:"
+msgstr "匹配顺序："
+
+msgid "ACL entries (if checked)"
+msgstr "ACL 条目（若启用）"
+
+msgid "Disable IPv6 mapping"
+msgstr "禁用 IPv6 映射"
+
+msgid "IPv6 is currently always accepted unless disabled"
+msgstr "除非在此禁用，否则当前默认放行所有 IPv6 端口请求"
+
+msgctxt "Allow %s/%s (%s = CGNAT, %s = STUN)"
+msgid "Allow %s/%s"
+msgstr "允许 %s/%s"
+
+msgid "Allow use of unrestricted endpoint-independent (1:1) CGNATs and detect the public IPv4"
+msgstr "允许在无限制的端点无关型（NAT1 / 全锥形）CGNAT 下工作，并通过 STUN 探测公网 IPv4 地址"
+
+msgid "Disabled"
+msgstr "禁用"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Manually override external IPv4 with public"
+msgstr "手动指定公网 IPv4 地址以覆盖外部地址"
+
+msgid "Filtering test currently requires an extra firewall rule"
+msgstr "当前进行 NAT 过滤类型检测需配合额外的防火墙放行规则"
+
+msgid "allow filtered"
+msgstr "允许受限过滤"
+
+msgid "Workaround filtered IPv4 CGNAT test result"
+msgstr "绕过受限过滤型 IPv4 CGNAT 的 STUN 检测拦截"
+
+msgid "report private IPv4, avoid"
+msgstr "直接上报私网 IPv4，不建议"
+
+msgid "No STUN public IPv4 detection; client issues"
+msgstr "不通过 STUN 探测公网 IPv4；可能导致客户端连接异常"
+
+msgid "STUN server"
+msgstr "STUN 服务器"
+
+msgid "Override external IPv4"
+msgstr "自定义外部 IPv4 地址"
+
+msgid "Report custom public/external (WAN) IPv4 address"
+msgstr "向客户端通告自定义的公网（WAN）IPv4 地址"
+
+msgid "Allow third-party mapping"
+msgstr "允许第三方代映射"
+
+msgid "Allow adding port maps for non-requesting IP addresses; use with care"
+msgstr "允许客户端为非本机的其他内网 IP 地址添加端口映射，请谨慎开启"
+
+msgid "recommended"
+msgstr "推荐"
+
+msgid "UPnP IGD only"
+msgstr "仅 UPnP IGD"
+
+msgid "PCP only"
+msgstr "仅 PCP"
+
+msgid "Report system instead of service uptime"
+msgstr "上报系统运行时间而非服务运行时间"
+
+msgid "Log level"
+msgstr "日志级别"
+
+msgid "Default"
+msgstr "默认"
+
+msgid "Info"
+msgstr "信息"
+
+msgid "Debug"
+msgstr "调试"
+
+msgid "Service lease file"
+msgstr "服务租约文件"
+
+msgid "Download speed"
+msgstr "下行速率"
+
+msgid "Upload speed"
+msgstr "上行速率"
+
+msgid "Report maximum connection speed in kbit/s"
+msgstr "向客户端通告的最大连接速率（单位：kbit/s）"
+
+msgid "Default interface link speed"
+msgstr "默认使用接口链路速率"
+
+msgid "Router/friendly name"
+msgstr "路由器友好名称"
+
+msgid "Announced model number"
+msgstr "通告的设备型号"
+
+msgid "Announced serial number"
+msgstr "通告的序列号"
+
+msgid "Router/presentation URL"
+msgstr "路由器管理页面 URL"
+
+msgid "Report custom router web interface URL"
+msgstr "向客户端通告自定义的路由器 Web 管理界面地址"
+
+msgid "Device UUID"
+msgstr "设备 UUID"
+
+msgid "SOAP/HTTP port"
+msgstr "SOAP/HTTP 端口"
+
+msgid "Notify interval"
+msgstr "通告间隔"
+
+msgctxt "A 900 s interval sends %s (%s = SSDP) announcements with the minimum %s (%s = Cache-Control: max-age=1800) header"
+msgid "A 900 s interval sends %s announcements with the minimum %s header"
+msgstr "设为 900 秒间隔时，发送的 %s 广播通告将携带最小有效期头部 %s"
+
+msgid "Access Control List"
+msgstr "访问控制列表 (ACL)"
+
+msgid "The access control list (ACL) specifies which IPv4 addresses and ports can be mapped."
+msgstr "访问控制列表（ACL）用于指定允许或禁止映射的内网 IPv4 地址及端口范围。"
+
+msgid "ACL entries are checked in order, then rejected if not matched and not accepted by access defaults. (To do: should be part of access control tab)"
+msgstr "ACL 条目按从上到下的顺序依次匹配；若均未命中且不符合默认访问策略，则拒绝请求。"
+
+msgid "Edit ACL Entry"
+msgstr "编辑 ACL 条目"
+
+msgid "Comment"
+msgstr "备注"
+
+msgid "unspecified"
+msgstr "未指定"
+
+msgid "Enter device's IPv4 address, or an address and netmask"
+msgstr "输入设备的 IPv4 地址，或带子网掩码的网段"
+
+msgid "any port"
+msgstr "任意端口"
+
+msgid "Description filter"
+msgstr "描述过滤规则"
+
+msgid "Regular expression to check description of UPnP IGD IPv4 port maps"
+msgstr "用于匹配 UPnP IGD IPv4 端口映射描述信息的正则表达式"
+
+msgid "any description"
+msgstr "任意描述"
+
+msgid "Action"
+msgstr "动作"
+
+msgid "Accept"
+msgstr "允许"
+
+msgid "Reject"
+msgstr "拒绝"
+
+msgid "Grant access to UPnP IGD & PCP/NAT-PMP"
+msgstr "授予访问 UPnP IGD 与 PCP/NAT-PMP 的权限"
+
+msgid "Grant UCI access for luci-app-upnp"
+msgstr "授予 luci-app-upnp 访问 UCI 配置的权限"

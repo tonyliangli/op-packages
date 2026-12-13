@@ -20,12 +20,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-proto-wwand
-PKG_VERSION:=1.6.9
-PKG_RELEASE:=17
+PKG_VERSION:=1.9.0_pre4
+PKG_RELEASE:=21
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/ddimension/luci-proto-wwand.git
-PKG_SOURCE_VERSION:=d2b2e85f5885581547f5863379fc44d64e9c9051
+PKG_SOURCE_VERSION:=4c94276476fd7d6abfb106f9447f440a3e8feadd
 PKG_MIRROR_HASH:=skip
 
 PKG_LICENSE:=GPL-2.0-only

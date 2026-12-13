@@ -8,11 +8,11 @@ include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=Firewall Live View
 LUCI_DESCRIPTION:=Live firewall log table (firewall4/nft; iptables-tagged lines still classify) with filters
-LUCI_DEPENDS:=+luci-base +logd +jsonfilter
+LUCI_DEPENDS:=+luci-base +logd +jsonfilter +ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci
 LUCI_PKGARCH:=all
 
-PKG_VERSION:=0.1.51
-PKG_RELEASE:=62
+PKG_VERSION:=0.1.61
+PKG_RELEASE:=90
 
 # Reproducible build: honor SOURCE_DATE_EPOCH from the build environment (set by docker-sdk.sh / CI).
 ifdef SOURCE_DATE_EPOCH
@@ -60,6 +60,8 @@ esac
 restore_wan_log_baseline >/dev/null || logger -t fwlive "WAN log baseline restore failed during uninstall"
 exit 0
 endef
+
+-include ./legacy/prepare.mk
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

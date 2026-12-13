@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'preact/hooks';
 
-import { ROUTE_BY_NAME } from '../app/routes';
+import { DEMO_ROUTES, ROUTE_BY_NAME } from '../app/routes';
 import type { AppRoute } from '../app/routes';
 import { luciAdminUrl } from '../utils/luci';
 import {
+  AppsIcon,
   CloseIcon,
   ClockIcon,
   DevicesIcon,
   GlobeIcon,
   HomeIcon,
+  KeyIcon,
   LogOutIcon,
   MenuIcon,
   MoonIcon,
+  NetworkNodesIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   ReloadIcon,
@@ -25,6 +28,7 @@ import {
 } from './Icons';
 
 interface ProductNavigationProps {
+  accountRegistered: boolean | null;
   collapsed: boolean;
   loading: boolean;
   onRefresh: () => void;
@@ -35,6 +39,7 @@ interface ProductNavigationProps {
   theme: 'dark' | 'light';
   title: string;
   updateCount: number;
+  demo?: boolean;
 }
 
 const NAVIGATION_GROUPS: readonly {
@@ -43,8 +48,10 @@ const NAVIGATION_GROUPS: readonly {
 }[] = [
   { label: 'Overview', routes: ['home', 'activity'] },
   { label: 'Network', routes: ['network', 'wifi', 'iptv', 'devices'] },
-  { label: 'Security', routes: ['safeshield', 'rules'] },
-  { label: 'System', routes: ['system', 'settings'] },
+  { label: 'Security', routes: ['safeshield', 'netwatch', 'rules'] },
+  { label: 'Smart Home', routes: ['smarthome'] },
+  { label: 'Explore', routes: ['apps'] },
+  { label: 'System', routes: ['account', 'system', 'settings'] },
 ];
 
 function NavigationIcon({ route }: { route: AppRoute }) {
@@ -63,8 +70,16 @@ function NavigationIcon({ route }: { route: AppRoute }) {
       return <DevicesIcon class="size-5" />;
     case 'safeshield':
       return <ShieldIcon class="size-5" />;
+    case 'smarthome':
+      return <SunIcon class="size-5" />;
+    case 'netwatch':
+      return <NetworkNodesIcon class="size-5" />;
     case 'rules':
       return <UserIcon class="size-5" />;
+    case 'account':
+      return <KeyIcon class="size-5" />;
+    case 'apps':
+      return <AppsIcon class="size-5" />;
     case 'system':
       return <UpdateIcon class="size-5" />;
     case 'settings':
@@ -80,28 +95,43 @@ function themeActionLabel(theme: 'dark' | 'light'): string {
   return theme === 'dark' ? '라이트 모드' : '다크 모드';
 }
 
-function navigationClass(active: boolean, collapsed = false): string {
-  return `relative flex min-h-11 min-w-0 items-center rounded-xl py-2.5 text-sm font-extrabold no-underline transition ${
-    collapsed ? 'justify-center px-2' : 'gap-3 px-3'
-  } ${
-    active
-      ? 'bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-200'
-      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
-  }`;
+function navigationClass(active: boolean, collapsed = false, routeName?: AppRoute): string {
+  const baseSpacing = collapsed ? 'justify-center px-2' : 'gap-3 px-3';
+  if (active) {
+    return `relative flex min-h-11 min-w-0 items-center rounded-xl py-2.5 text-sm font-extrabold no-underline transition ${baseSpacing} bg-teal-50 text-teal-800 ring-1 ring-inset ring-teal-200`;
+  }
+
+  if (routeName === 'apps') {
+    return `ssh-apps-nav-link relative flex min-h-11 min-w-0 items-center rounded-xl py-2.5 text-sm font-extrabold no-underline transition ${baseSpacing}`;
+  }
+
+  return `relative flex min-h-11 min-w-0 items-center rounded-xl py-2.5 text-sm font-extrabold text-slate-600 no-underline transition ${baseSpacing} hover:bg-slate-50 hover:text-slate-950`;
+}
+
+function navigationDescription(routeName: AppRoute): string | null {
+  if (routeName === 'apps') {
+    return '앱으로 확장하기';
+  }
+
+  return null;
 }
 
 function NavigationItems({
+  accountRegistered,
   collapsed = false,
   route,
   updateCount,
+  demo = false,
 }: {
+  demo?: boolean;
+  accountRegistered: boolean | null;
   collapsed?: boolean;
   route: AppRoute;
   updateCount: number;
 }) {
   return (
     <div class={collapsed ? 'space-y-3' : 'space-y-5'}>
-      {NAVIGATION_GROUPS.map((group, groupIndex) => (
+      {NAVIGATION_GROUPS.filter((group) => !demo || group.routes.some((name) => DEMO_ROUTES.includes(name))).map((group, groupIndex) => (
         <section
           aria-label={group.label}
           class={
@@ -115,17 +145,21 @@ function NavigationItems({
             </p>
           )}
           <div class="space-y-1">
-            {group.routes.map((routeName) => {
+            {group.routes.filter((name) => !demo || DEMO_ROUTES.includes(name)).map((routeName) => {
               const item = ROUTE_BY_NAME[routeName];
               const active = route === routeName;
               return (
                 <a
                   aria-current={active ? 'page' : undefined}
-                  aria-label={collapsed ? item.label : undefined}
-                  class={navigationClass(active, collapsed)}
+                  aria-label={routeName === 'account' && accountRegistered === false
+                    ? `${item.label} (계정 연결 필요)`
+                    : collapsed ? item.label : undefined}
+                  class={navigationClass(active, collapsed, routeName)}
                   href={item.hash}
                   key={routeName}
-                  title={collapsed ? item.label : undefined}
+                  title={routeName === 'account' && accountRegistered === false
+                    ? 'SmartSafeHub 계정 연결 필요'
+                    : collapsed ? item.label : undefined}
                 >
                   <span
                     class={`grid size-9 shrink-0 place-items-center rounded-lg ${
@@ -136,7 +170,14 @@ function NavigationItems({
                   </span>
                   {collapsed ? null : (
                     <span class="flex min-w-0 flex-1 items-center gap-2">
-                      <span class="truncate">{item.label}</span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate">{item.label}</span>
+                        {navigationDescription(routeName) ? (
+                          <span class="ssh-apps-nav-description mt-0.5 block truncate text-[11px] font-semibold tracking-normal">
+                            {navigationDescription(routeName)}
+                          </span>
+                        ) : null}
+                      </span>
                       {routeName === 'iptv' ? (
                         <span class="rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-[0.08em] text-amber-800">
                           Beta
@@ -151,6 +192,14 @@ function NavigationItems({
                     >
                       β
                     </span>
+                  ) : null}
+                  {routeName === 'account' && accountRegistered === false ? (
+                    <span
+                      aria-label="계정 연결 필요"
+                      class={`ssh-account-nav-dot ${collapsed ? 'ssh-account-nav-dot-collapsed' : ''}`}
+                      aria-hidden="true"
+                      title="계정 연결 필요"
+                    />
                   ) : null}
                   {routeName === 'system' && updateCount > 0 ? (
                     collapsed ? (
@@ -178,6 +227,7 @@ function NavigationItems({
 }
 
 export function ProductNavigation({
+  accountRegistered,
   collapsed,
   loading,
   onRefresh,
@@ -188,6 +238,7 @@ export function ProductNavigation({
   theme,
   title,
   updateCount,
+  demo = false,
 }: ProductNavigationProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const themeLabel = themeActionLabel(theme);
@@ -269,8 +320,8 @@ export function ProductNavigation({
 
         {mobileMenuOpen ? (
           <div class="ssh-mobile-menu border-t border-slate-100 py-4" id="smartsafehub-mobile-menu">
-            <NavigationItems route={route} updateCount={updateCount} />
-            <div class="mt-5 space-y-1 border-t border-slate-100 pt-4">
+            <NavigationItems accountRegistered={accountRegistered} demo={demo} route={route} updateCount={updateCount} />
+            {!demo ? <div class="mt-5 space-y-1 border-t border-slate-100 pt-4">
               <a
                 class={`${navigationClass(false)} text-rose-700 hover:bg-rose-50 hover:text-rose-800`}
                 href={luciAdminUrl('/admin/logout')}
@@ -280,7 +331,7 @@ export function ProductNavigation({
                 </span>
                 로그아웃
               </a>
-            </div>
+            </div> : null}
           </div>
         ) : null}
       </nav>
@@ -338,9 +389,9 @@ export function ProductNavigation({
             class={`flex-1 overflow-y-auto py-5 ${collapsed ? 'px-2' : 'px-3'}`}
             id="smartsafehub-desktop-navigation"
           >
-            <NavigationItems collapsed={collapsed} route={route} updateCount={updateCount} />
+            <NavigationItems accountRegistered={accountRegistered} collapsed={collapsed} demo={demo} route={route} updateCount={updateCount} />
           </nav>
-          <div class={`border-t border-slate-100 ${collapsed ? 'p-2' : 'p-3'}`}>
+          {!demo ? <div class={`border-t border-slate-100 ${collapsed ? 'p-2' : 'p-3'}`}>
             <a
               aria-label="SmartSafeHub에서 로그아웃"
               class={`${navigationClass(false, collapsed)} mt-1 text-rose-700 hover:bg-rose-50 hover:text-rose-800`}
@@ -352,7 +403,7 @@ export function ProductNavigation({
               </span>
               {collapsed ? null : '로그아웃'}
             </a>
-          </div>
+          </div> : null}
         </div>
       </aside>
     </>

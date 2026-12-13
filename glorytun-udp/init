@@ -27,11 +27,64 @@ validate_section() {
 		'port:port'                \
 		'mtuauto:bool:0'           \
 		'chacha:bool:0'            \
+		'persist:bool:1'           \
+		'kxtimeout:string:7d'      \
+		'timetolerance:string:10m' \
+		'keepalive:string:25s'     \
+		'localip:string'           \
+		'remoteip:string'          \
 		'dev:string'
+}
+
+# persist keeps the device, and the address set on it, once glorytun is
+# disabled: the next VPN on that device (OpenVPN's tun0) got both, and
+# omr-tracker saw its gateway down. Only this exact address is removed,
+# the device may already belong to that VPN
+release_addr() {
+	[ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] || return 0
+	ip addr del "$2" peer "$3" dev "$1" 2>/dev/null
+	return 0
+}
+
+# glorytun sets the MTU of its device to what a datagram on its paths
+# carries (mud's path MTU probe), and sets it again only when that changes
+# or when it restarts. A static MTU on the netifd device (2020-omr-vpn gave
+# tun0 1500 for the other VPNs) was applied over it at each ifup, and
+# glorytun then dropped every packet larger than its paths carry, with no
+# ICMP to the sender
+_drop_static_tun_mtu() {
+	local dev="$1" sec mtu changed=0
+	[ -n "$dev" ] || return 0
+	for sec in $(uci -q show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.name='\{0,1\}${dev}'\{0,1\}\$/\1/p"); do
+		[ "$(uci -q get "network.$sec")" = "device" ] || continue
+		mtu="$(uci -q get "network.$sec.mtu")"
+		[ -n "$mtu" ] || continue
+		_log "Removing static MTU $mtu from netifd device $dev (network.$sec): glorytun sets the tunnel MTU itself"
+		uci -q delete "network.$sec.mtu"
+		changed=1
+	done
+	[ "$changed" = "1" ] || return 0
+	uci -q commit network
+	ubus -t 5 call network reload >/dev/null 2>&1
+	return 0
+}
+
+stopped_instance() {
+	local enable dev localip remoteip
+	validate_section "${1}" || return 0
+	[ "${enable}" = "1" ] || release_addr "$dev" "$localip" "$remoteip"
+}
+
+# force_stop_vpn disables then stops, without a start; an enabled instance
+# keeps its address across a restart
+service_stopped() {
+	config_load glorytun-udp
+	config_foreach stopped_instance glorytun-udp
 }
 
 start_instance() {
 	local enable key host port listener proto mtuauto chacha dev mode
+	local persist kxtimeout timetolerance keepalive localip remoteip
 	local key_dir="/var/run/${PROG_NAME}"
 	local key_file="${key_dir}/${1}.key"
 
@@ -40,7 +93,10 @@ start_instance() {
 		return 1
 	}
 
-	[ "${enable}" = "1" ] || return 1
+	[ "${enable}" = "1" ] || {
+		release_addr "$dev" "$localip" "$remoteip"
+		return 1
+	}
 
 	[ -n "${key}" ] || return 1
 	[ "${key}" != "secretkey" ] || return 1
@@ -56,14 +112,25 @@ start_instance() {
 	}
 	key=""
 
-	if [ "$(uci -q get network.omrvpn)" != "" ]; then
+	# a bare "uci commit" flushed every package's pending changes
+	if [ -n "$(uci -q get network.omrvpn)" ] && [ "$(uci -q get network.omrvpn.device)" != "$dev" ]; then
 		uci -q set network.omrvpn.device=$dev
-		uci -q commit
+		uci -q commit network
 	fi
+	_drop_static_tun_mtu "$dev"
 
 	_log "starting ${PROG_NAME} ${1} instance $*"
 
-	host=$(resolveip $host)
+	# One address: resolveip prints all of them, which split into extra
+	# arguments, and none on failure, both respawned broken forever
+	local addr
+	addr="$(resolveip -4 -t 5 "$host" | head -n1)"
+	[ -n "$addr" ] || addr="$(resolveip -6 -t 5 "$host" | head -n1)"
+	[ -n "$addr" ] || {
+		_err "can't resolve $host"
+		return 1
+	}
+	host="$addr"
 
 	if [ "$mode" = "to" ]; then
 		bind="bind from addr :: port 5000 to addr $host port $port"
@@ -75,9 +142,11 @@ start_instance() {
 	procd_set_param command ${PROG} \
 		${bind} \
 		${dev:+dev "$dev"} \
-		keyfile "$key_file" \
-		persist
+		keyfile "$key_file"
 
+	# LuCI's "Persist" was ignored: the device was always kept. Unset still
+	# means kept, as before
+	[ "${persist}" = "1" ] && procd_append_param command persist
 	[ "${chacha}" = "1" ] && procd_append_param command chacha
 
 	procd_set_param respawn 0 30 0
@@ -88,6 +157,26 @@ start_instance() {
 	procd_set_param stderr 1
 
 	procd_close_instance
+
+	# kxtimeout, timetolerance, keepalive and the tunnel addresses are not
+	# bind arguments: only the ifup hotplug set them, and a restart that
+	# keeps the device raises no ifup, nor does a change of them alone
+	# (procd keeps the instance). Set them once the tunnel answers (ifconfig
+	# leaves unchanged addresses alone); the delay leaves procd the time to
+	# replace an instance it restarts. fd 1000 is procd.sh's service lock:
+	# kept open, it would block every other glorytun-udp init call meanwhile
+	(
+		sleep 2
+		count=0
+		while ! ${PROG} list 2>/dev/null | grep -qxF "$dev"; do
+			count=$((count + 1))
+			[ "$count" -gt 10 ] && exit 0
+			sleep 1
+		done
+		[ -n "$localip" ] && [ -n "$remoteip" ] &&
+			ifconfig "$dev" "$localip" pointopoint "$remoteip" up
+		${PROG} set dev "$dev" kxtimeout "$kxtimeout" timetolerance "$timetolerance" keepalive "$keepalive"
+	) </dev/null >/dev/null 2>&1 1000>&- &
 
 	#tc qdisc replace dev ${dev} root cake
 
@@ -117,11 +206,10 @@ start_service() {
 	config_foreach start_instance glorytun-udp
 }
 
-reload_service() {
-	stop
-	start
-}
-
+# No reload_service: stop;start there restarted the tunnel on every network
+# config change. The default (start) lets procd restart only an instance whose
+# command or key file changed; kxtimeout, timetolerance, keepalive and the
+# tunnel addresses are applied by start_instance either way.
 service_triggers() {
 	procd_add_reload_trigger glorytun-udp network
 }

@@ -10,8 +10,8 @@ PKG_ARCH_LINKEASE:=$(ARCH)
 
 PKG_NAME:=linkeasefull
 # use PKG_SOURCE_DATE instead of PKG_VERSION for compitable
-PKG_SOURCE_DATE:=3.0.22
-PKG_RELEASE:=46
+PKG_SOURCE_DATE:=3.0.33
+PKG_RELEASE:=51
 
 ARCH_HEXCODE:=
 ifeq ($(ARCH),x86_64)
@@ -39,7 +39,7 @@ define Package/$(PKG_NAME)
 	CATEGORY:=Network
 	SUBMENU:=Web Servers/Proxies
 	TITLE:=LinkEase Full - the local web desktop
-	DEPENDS:=@(x86_64||aarch64) +linkease-app-entry +linkease-common-bin +ca-bundle +cifsmount +kmod-fs-cifs
+	DEPENDS:=@(x86_64||aarch64) +linkease-app-entry +linkeasefull-web +linkease-common-bin +ca-bundle +cifsmount +kmod-fs-cifs
 	EXTRA_DEPENDS:=linkease-common-bin (>=1.7.6~0)
 	PKGARCH:=all
 	URL:=https://www.linkease.com/
@@ -59,6 +59,7 @@ if [ -z "$${IPKG_INSTROOT}" ]; then
 	[ -f /etc/uci-defaults/linkeasefull ] && /etc/uci-defaults/linkeasefull && rm -f /etc/uci-defaults/linkeasefull
 	exit 0
 fi
+exit 0
 endef
 
 define Build/Configure

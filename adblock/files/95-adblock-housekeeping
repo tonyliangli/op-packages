@@ -1,0 +1,25 @@
+#!/bin/sh
+[ ! -f "/usr/share/ucitrack/luci-app-adblock.json" ] && {
+    cat > /usr/share/ucitrack/luci-app-adblock.json << EEOF
+{
+    "config": "adblock",
+    "init": "adblock"
+}
+EEOF
+}
+
+if [ -e "/etc/config/ucitrack" ] && [ -z "$(uci -q get ucitrack.@adblock[0].init)" ]; then
+	uci -q batch <<-EOT
+		add ucitrack adblock
+		set ucitrack.@adblock[-1].init='adblock'
+		commit ucitrack
+EOT
+fi
+
+if [ -z "$(uci -q get adblock.global.adb_report)" ] &&
+	{ [ -x "/usr/sbin/tcpdump" ] || command -v tcpdump >/dev/null 2>&1; }; then
+	uci -q set adblock.global.adb_report='1'
+	uci -q commit adblock
+fi
+
+exit 0

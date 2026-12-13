@@ -41,15 +41,9 @@ o:value("vless", translate("VLESS"))
 o:value("shadowsocks", translate("Shadowsocks"))
 o:value("trojan", translate("Trojan"))
 o:value("wireguard", translate("WireGuard"))
-if api.compare_versions(xray_version, ">=", "26.1.13") then
-	o:value("hysteria2", translate("Hysteria2"))
-end
-if api.compare_versions(xray_version, ">=", "26.9.30") then
-	o:value("masque", "MASQUE")
-end
-if api.compare_versions(xray_version, ">=", "1.8.12") then
-	o:value("_balancing", translate("Balancing"))
-end
+o:value("hysteria2", translate("Hysteria2"))
+o:value("masque", "MASQUE")
+o:value("_balancing", translate("Balancing"))
 o:value("_shunt", translate("Shunt"))
 o:value("_iface", translate("Custom Interface"))
 local protocol_val = m:get(s.section, "protocol")
@@ -212,7 +206,7 @@ if load_balancing_options then -- [[ Load balancing Start ]]
 	o:value("https://connect.rom.miui.com/generate_204", "MIUI (CN)")
 	o:value("https://connectivitycheck.platform.hicloud.com/generate_204", "HiCloud (CN)")
 	o:value("https://wifi.vivo.com.cn/generate_204", "VIVO (CN)")
-	o.default = o.keylist[3]
+	o.default = "https://www.gstatic.com/generate_204"
 	o.description = translate("The URL used to detect the connection status.")
 
 	-- 探测间隔
@@ -226,14 +220,14 @@ if load_balancing_options then -- [[ Load balancing Start ]]
 
 	o = s:option(Value, "expected", translate("Preferred Node Count"))
 	o:depends({ balancingStrategy = "leastLoad" })
-	o.datatype = "uinteger"
+	o.datatype = "and(uinteger,min(2))"
 	o.default = "2"
 	o.placeholder = "2"
 	o.description = translate("The load balancer selects the optimal number of nodes, and traffic is randomly distributed among them.")
 
 	o = s:option(Value, "tolerance", translate("Failure Tolerance (%)"))
 	o:depends({ balancingStrategy = "leastLoad" })
-	o.datatype = "uinteger"
+	o.datatype = "and(uinteger,range(1,100))"
 	o.default = "10"
 	o.placeholder = "10"
 	o.description = translate("The maximum acceptable speed test failure rate. For example, 1 means allowing a 1% failure rate.")
@@ -274,7 +268,34 @@ o:depends({ protocol = "trojan" })
 o:depends({ protocol = "masque" })
 
 -- [[ MASQUE ]] --
+o = s:option(Flag, "masque_warp", "WARP")
+o.default = "0"
+o:depends({ protocol = "masque" })
+
+for _, field in ipairs({
+	{ "masque_warp_private_key", translate("WARP Device Private Key") },
+	{ "masque_warp_public_key", translate("WARP Endpoint Public Key") }
+}) do
+	o = s:option(TextValue, field[1], field[2])
+	o.rows = 3
+	o.wrap = "off"
+	o:depends({ protocol = "masque", masque_warp = "1" })
+	o.cfgvalue = function(self, section)
+		return (m:get(section, self.config_option) or ""):gsub("\\n", "\n")
+	end
+	o.validate = function(self, value)
+		return api.trim(value):gsub("\r\n?", "\n"):gsub("\n", "\\n")
+	end
+end
+
+o = s:option(DynamicList, "masque_warp_address", "WARP " .. translate("Local Address"))
+o:depends({ protocol = "masque", masque_warp = "1" })
+
 o = s:option(Value, "masque_path", translate("MASQUE Path"))
+o:depends({ protocol = "masque" })
+
+o = s:option(Value, "masque_xmux_connections", translate("MASQUE XMUX connections"))
+o.datatype = "uinteger"
 o:depends({ protocol = "masque" })
 
 o = s:option(TextValue, "masque_headers", translate("Custom HTTP Headers"))
@@ -338,11 +359,7 @@ o:depends({ protocol = "hysteria2", hysteria2_realms = false })
 
 o = s:option(Flag, "hysteria2_realms", translate("Realms"))
 o.default = "0"
-if api.compare_versions(xray_version, ">", "26.5.9") then
-	o:depends({ protocol = "hysteria2"})
-else
-	o:depends({ protocol = "__hide"})
-end
+o:depends({ protocol = "hysteria2"})
 
 o = s:option(Value, "hysteria2_realm_url", translate("Realm URL"), translate("Example:") .. "realm://public@realm.hy2.io/your-realm-name")
 o:depends({ hysteria2_realms = "1" })
@@ -393,14 +410,14 @@ o:depends({ protocol = "hysteria2" })
 o = s:option(Value, "hysteria2_down_mbps", translate("Max download Mbps"))
 o:depends({ protocol = "hysteria2" })
 
-o = s:option(Value, "hysteria2_stream_recv_win", translate("QUIC stream receive window"))
-o.datatype = "uinteger"
-o.placeholder = "8388608"
+o = s:option(Value, "hysteria2_stream_recv_win", translate("QUIC stream receive window") .. " (MB)")
+o.datatype = "range(1,1000)"
+o.placeholder = "8"
 o:depends({ protocol = "hysteria2" })
 
-o = s:option(Value, "hysteria2_conn_recv_win", translate("QUIC connection receive window"))
-o.datatype = "uinteger"
-o.placeholder = "20971520"
+o = s:option(Value, "hysteria2_conn_recv_win", translate("QUIC connection receive window") .. " (MB)")
+o.datatype = "range(1,1000)"
+o.placeholder = "20"
 o:depends({ protocol = "hysteria2" })
 
 o = s:option(Value, "hysteria2_idle_timeout", translate("Idle Timeout"), translate("Units:seconds") .. " (4~120)")
@@ -442,6 +459,7 @@ o:value("http/1.1")
 o:value("h2,http/1.1")
 o:value("h3,h2,http/1.1")
 o:depends({ tls = true, reality = false })
+o:depends({ protocol = "masque" })
 
 -- o = s:option(Value, "minversion", translate("minversion"))
 -- o.default = "1.3"
@@ -453,29 +471,35 @@ o:depends({ tls = true })
 o:depends({ protocol = "hysteria2" })
 o:depends({ protocol = "masque" })
 
-o = s:option(Value, "tls_pinSHA256", translate("TLS Chain Fingerprint (SHA256)"))
-o:depends({ tls = true, reality = false })
-o:depends({ protocol = "hysteria2" })
-o:depends({ protocol = "masque" })
-o.description = translate("Once set, connects only when the server’s chain fingerprint matches.") ..
-		string.format("<a href='javascript:void(0)' onclick='javascript:fetchCertSha256(this)'>%s</a>", "→ " .. translate("Fetch Manually"))
-
-o = s:option(Value, "tls_CertByName", translate("TLS Certificate Name (CertName)"), translate("TLS is used to verify the leaf certificate name."))
-o:depends({ tls = true, reality = false })
-o:depends({ protocol = "hysteria2" })
-o:depends({ protocol = "masque" })
-
-o = s:option(Flag, "tls_certificate", translate("TLS Certificate (PEM)"))
+o = s:option(Flag, "tls_allowInsecure", translate("allowInsecure"), translate("Whether unsafe connections are allowed. When checked, Certificate validation will be skipped."))
 o.default = "0"
 o:depends({ tls = true, reality = false })
 o:depends({ protocol = "hysteria2" })
 o:depends({ protocol = "masque" })
 
+o = s:option(Value, "tls_pinSHA256", translate("TLS Chain Fingerprint (SHA256)"))
+o:depends({ tls = true, reality = false, tls_allowInsecure = false })
+o:depends({ protocol = "hysteria2", tls_allowInsecure = false })
+o:depends({ protocol = "masque", tls_allowInsecure = false })
+o.description = translate("Once set, connects only when the server’s chain fingerprint matches.") ..
+		string.format("<a href='javascript:void(0)' onclick='javascript:fetchCertSha256(this)'>%s</a>", "→ " .. translate("Fetch Manually"))
+
+o = s:option(Value, "tls_CertByName", translate("TLS Certificate Name (CertName)"), translate("TLS is used to verify the leaf certificate name."))
+o:depends({ tls = true, reality = false, tls_allowInsecure = false })
+o:depends({ protocol = "hysteria2", tls_allowInsecure = false })
+o:depends({ protocol = "masque", tls_allowInsecure = false })
+
+o = s:option(Flag, "tls_certificate", translate("TLS Certificate (PEM)"))
+o.default = "0"
+o:depends({ tls = true, reality = false, tls_allowInsecure = false })
+o:depends({ protocol = "hysteria2", tls_allowInsecure = false })
+o:depends({ protocol = "masque", tls_allowInsecure = false })
+
 o = s:option(TextValue, "tls_certificate_pem", "　", translate("Full certificate (chain), PEM format."))
 o.default = ""
 o.rows = 5
 o.wrap = "off"
-o:depends({ tls_certificate = true })
+o:depends({ tls_certificate = true, tls_allowInsecure = false })
 o.cfgvalue = function(self, section)
 	return (m:get(section, "tls_certificate_pem") or ""):gsub("\\n", "\n")
 end
@@ -575,10 +599,8 @@ o = s:option(Value, "wireguard_mtu", translate("MTU"))
 o.default = "1420"
 o:depends({ protocol = "wireguard" })
 
-if api.compare_versions(xray_version, ">=", "1.8.0") then
-	o = s:option(Value, "wireguard_reserved", translate("Reserved"), translate("Decimal numbers separated by \",\" or Base64-encoded strings."))
-	o:depends({ protocol = "wireguard" })
-end
+o = s:option(Value, "wireguard_reserved", translate("Reserved"), translate("Decimal numbers separated by \",\" or Base64-encoded strings."))
+o:depends({ protocol = "wireguard" })
 
 o = s:option(Value, "wireguard_keepAlive", translate("Keep Alive"))
 o.default = "0"
@@ -742,20 +764,13 @@ o:depends({ transport = "xhttp" })
 o:depends({ transport = "grpc" })
 o:depends({ protocol = "masque" })
 
--- [[ Mux.Cool ]]--
-o = s:option(Flag, "mux", "Mux", translate("Enable Mux.Cool"))
+-- [[ Mux ]]--
+o = s:option(Flag, "mux", translate("Multiplex") .. " (Mux)")
 o:depends({ protocol = "vmess" })
-o:depends({ protocol = "vless", transport = "raw" })
-o:depends({ protocol = "vless", transport = "ws" })
-o:depends({ protocol = "vless", transport = "grpc" })
-o:depends({ protocol = "vless", transport = "httpupgrade" })
-o:depends({ protocol = "http" })
-o:depends({ protocol = "socks" })
-o:depends({ protocol = "shadowsocks" })
-o:depends({ protocol = "trojan" })
+o:depends({ protocol = "vless" })
 
 o = s:option(Value, "mux_concurrency", translate("Mux concurrency"))
-o.default = -1
+o.default = api.compare_versions(xray_version, ">", "26.11.9") and 0 or -1
 o:depends({ mux = true })
 
 o = s:option(Value, "xudp_concurrency", translate("XUDP Mux concurrency"))
@@ -771,6 +786,7 @@ o:depends({ protocol = "trojan" })
 o:depends({ protocol = "shadowsocks" })
 o:depends({ protocol = "wireguard" })
 o:depends({ protocol = "hysteria2", hysteria2_realms = false })
+o:depends({ protocol = "masque" })
 
 o = s:option(TextValue, "finalmask", "　")
 o:depends({ use_finalmask = true })

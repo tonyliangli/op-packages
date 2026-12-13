@@ -6,8 +6,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=safeshield
-PKG_VERSION:=0.3.24
-PKG_RELEASE:=3
+PKG_VERSION:=0.3.28
+PKG_RELEASE:=7
 
 PKG_MAINTAINER:=Beomjun Kang <kals323@gmail.com>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -25,6 +25,7 @@ define Package/safeshield
 	+jsonfilter \
 	+uci \
 	+uclient-fetch \
+	+curl \
 	+dnsmasq \
 	+gzip \
 	+coreutils-sort \
@@ -73,12 +74,14 @@ define Package/safeshield/install
 	$(INSTALL_CONF) ./files/etc/config/safeshield $(1)/etc/config/safeshield
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/etc/uci-defaults/90_safeshield_identity $(1)/etc/uci-defaults/90_safeshield_identity
+	$(INSTALL_BIN) ./files/etc/uci-defaults/91_safeshield_remove_legacy_license $(1)/etc/uci-defaults/91_safeshield_remove_legacy_license
 
 	$(INSTALL_DIR) $(1)/usr/lib/safeshield
 	$(INSTALL_BIN) ./files/usr/lib/safeshield/core.sh $(1)/usr/lib/safeshield/core.sh
 	$(INSTALL_BIN) ./files/usr/lib/safeshield/log.sh $(1)/usr/lib/safeshield/log.sh
 	$(INSTALL_BIN) ./files/usr/lib/safeshield/status.sh $(1)/usr/lib/safeshield/status.sh
 	$(INSTALL_BIN) ./files/usr/lib/safeshield/utils.sh $(1)/usr/lib/safeshield/utils.sh
+	$(INSTALL_DATA) ./files/usr/lib/safeshield/locking.sh $(1)/usr/lib/safeshield/locking.sh
 	$(INSTALL_DATA) ./files/usr/lib/safeshield/config.sh $(1)/usr/lib/safeshield/config.sh
 	$(INSTALL_BIN) ./files/usr/lib/safeshield/identity.sh $(1)/usr/lib/safeshield/identity.sh
 	$(INSTALL_DATA) ./files/usr/lib/safeshield/dns.sh $(1)/usr/lib/safeshield/dns.sh
@@ -110,6 +113,10 @@ export IPKG_INSTROOT
 PKG_NAME='safeshield'
 export PKG_NAME
 if [ -z "$${IPKG_INSTROOT}" ]; then
+	if [ -x /etc/uci-defaults/91_safeshield_remove_legacy_license ]; then
+		/etc/uci-defaults/91_safeshield_remove_legacy_license >/dev/null 2>&1 || true
+		rm -f /etc/uci-defaults/91_safeshield_remove_legacy_license
+	fi
 	mkdir -p /etc/safeshield
 	if [ -r /usr/lib/safeshield/identity.sh ]; then
 		(

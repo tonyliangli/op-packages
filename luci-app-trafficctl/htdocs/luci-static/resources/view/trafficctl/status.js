@@ -1,21 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
 'use strict';
 'require view';
 'require rpc';
 'require fs';
 'require ui';
+'require trafficctl.common as common';
 
-(function() {
-	if (!document.querySelector('link[href*="trafficctl/status.css"]')) {
-		var lnk = document.createElement('link');
-		lnk.rel = 'stylesheet';
-		lnk.type = 'text/css';
-		lnk.href = '/luci-static/resources/view/trafficctl/status.css';
-		document.head.appendChild(lnk);
-	}
-})();
-
-var TRAFFICCTL_BUILD = '20260928a';
-console.log('[trafficctl] build:' + TRAFFICCTL_BUILD);
+var RPC_INT_MAX = common.RPC_INT_MAX;
+var callBlock = common.callBlock;
+var callUnblock = common.callUnblock;
+var callMacfilterRemove = common.callMacfilterRemove;
+var callRatelimit = common.callRatelimit;
+var callShapeAdd = common.callShapeAdd;
+var callShapeRemove = common.callShapeRemove;
+var fmtRate = common.fmtRate;
+var fmtCeiling = common.fmtCeiling;
 
 // Per-device DPI app breakdown from netifyd, keyed by IP. Stays empty when the
 // agent isn't running, which is what makes the App column degrade quietly.
@@ -87,37 +86,10 @@ var callIfaces = rpc.declare({
 	expect: { result: [] }
 });
 
-var callBlock = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'block',
-	params: ['ip', 'label']
-});
-
-var callUnblock = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'unblock',
-	params: ['ip', 'label']
-});
-
 var callMacfilterAdd = rpc.declare({
 	object: 'luci.trafficctl',
 	method: 'macfilter_add',
 	params: ['ip']
-});
-
-var callMacfilterRemove = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'macfilter_remove',
-	params: ['ip']
-});
-
-var callRatelimit = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'ratelimit',
-	// rate_kbit_up is omitted for a symmetric limit rather than sent equal to
-	// rate_kbit: the backend reads absence as "same as download", and sending
-	// it always would make every record asymmetric-shaped on disk.
-	params: ['ip', 'rate_kbit', 'label', 'mode', 'rate_kbit_up']
 });
 
 var callRatelimitStats = rpc.declare({
@@ -130,18 +102,6 @@ var callSubnets = rpc.declare({
 	object: 'luci.trafficctl',
 	method: 'subnets',
 	expect: { result: [] }
-});
-
-var callShapeAdd = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'shape_add',
-	params: ['ip', 'rate_kbit', 'label', 'rate_kbit_up']
-});
-
-var callShapeRemove = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'shape_remove',
-	params: ['ip', 'label']
 });
 
 var callShapeStats = rpc.declare({
@@ -161,48 +121,6 @@ var callNameSet = rpc.declare({
 	object: 'luci.trafficctl',
 	method: 'name_set',
 	params: ['ip', 'name']
-});
-
-var callTelegramGet = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'telegram_config_get'
-});
-
-var callTelegramSet = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'telegram_config_set',
-	params: ['enabled', 'bot_token', 'chat_id', 'poll_interval',
-		'notify_new_device', 'notify_known_device', 'control_enabled', 'notify_template',
-		'btn_block_inet', 'btn_block_wifi', 'btn_limiter', 'btn_shaper']
-});
-
-var callTelegramTest = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'telegram_test',
-	params: ['bot_token', 'chat_id', 'message']
-});
-
-var callLoggingGet = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'logging_config_get'
-});
-
-var callLoggingSet = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'logging_config_set',
-	params: ['enabled', 'log_file', 'max_lines', 'syslog',
-		'log_blocks', 'log_ratelimits', 'log_shapes', 'log_telegram', 'log_config', 'persist_rules']
-});
-
-var callNewDeviceGet = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'newdevice_config_get'
-});
-
-var callNewDeviceSet = rpc.declare({
-	object: 'luci.trafficctl',
-	method: 'newdevice_config_set',
-	params: ['enabled', 'limit_kbit', 'limit_mode']
 });
 
 // Global internet cut. cut_status is a write method even though it reads:
@@ -247,15 +165,29 @@ var callConfigGet = rpc.declare({
 	method: 'config_get'
 });
 
+// Names for LAN destinations (#172): the manual aliases and the DHCP leases,
+// v4 and v6. Both are reads of files the router already keeps; no DNS query.
+var callNamesList = rpc.declare({
+	object: 'luci.trafficctl',
+	method: 'names_list',
+	expect: { result: [] }
+});
+
+var callDHCPLeases = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getDHCPLeases',
+	expect: { '': {} }
+});
+
 var RATE_PRESETS = [
 	{v:'0',      l: _('Off')},
-	{v:'1000',   l:'1 Mbit/s'},
-	{v:'2000',   l:'2 Mbit/s'},
-	{v:'5000',   l:'5 Mbit/s'},
-	{v:'10000',  l:'10 Mbit/s'},
-	{v:'25000',  l:'25 Mbit/s'},
-	{v:'50000',  l:'50 Mbit/s'},
-	{v:'100000', l:'100 Mbit/s'},
+	{v:'1000',   l:_('1 Mbit/s')},
+	{v:'2000',   l:_('2 Mbit/s')},
+	{v:'5000',   l:_('5 Mbit/s')},
+	{v:'10000',  l:_('10 Mbit/s')},
+	{v:'25000',  l:_('25 Mbit/s')},
+	{v:'50000',  l:_('50 Mbit/s')},
+	{v:'100000', l:_('100 Mbit/s')},
 	{v:'custom', l: _('Custom…')}
 ];
 
@@ -291,23 +223,26 @@ function optWindow(o) {
 function saveOpts(o) {
 	try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(o)); } catch(e) {}
 }
+// SI, as the History and Port Forwards tabs: the same total reads the same
+// on every tab (this one divided by 1024 and showed 4.66 GB for their 5.00).
 function fmtBytes(b) {
 	if (b == null || isNaN(b)) return '—';
-	if (b < 1024) return b + ' B';
-	if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
-	if (b < 1073741824) return (b/1048576).toFixed(2) + ' MB';
-	return (b/1073741824).toFixed(2) + ' GB';
+	if (b >= 1000000000000) return (b / 1000000000000).toFixed(2) + ' TB';
+	if (b >= 1000000000) return (b / 1000000000).toFixed(b >= 10000000000 ? 1 : 2) + ' GB';
+	if (b >= 1000000) return (b / 1000000).toFixed(b >= 10000000 ? 0 : 1) + ' MB';
+	if (b >= 1000) return (b / 1000).toFixed(0) + ' KB';
+	return b + ' B';
 }
 // The Bytes / TCP / UDP columns show a LIFETIME total accumulated on the
-// router by trafficctl-totals.sh, not the live conntrack sums they used to
+// router by `trafficctl totals`, not the live conntrack sums they used to
 // show. conntrack only accounts for flows that still exist, so the old numbers
 // collapsed to absurdities like "2 bytes" the moment a device went briefly
 // idle — that is issue #26.
 //
 // A negative total means the router cannot answer, which is not the same as
-// zero: under flow offload the byte source becomes nftables counter maps keyed
-// by address alone, which cannot split TCP from UDP. Printing 0 there would be
-// a confident wrong answer, i.e. the very failure this change removes.
+// zero: a total carried over from a release that read nftables counter maps
+// keyed by address alone has no TCP/UDP split. Printing 0 there would be a
+// confident wrong answer, i.e. the very failure this change removes.
 function renderTotalCell(cell, total, liveVal, since, pending, degraded) {
 	while (cell.firstChild) {
 		cell.removeChild(cell.firstChild);
@@ -324,7 +259,7 @@ function renderTotalCell(cell, total, liveVal, since, pending, degraded) {
 	// than the implausibly small live values that prompted issue #26.
 	if (degraded) {
 		cell.appendChild(E('span', { 'class': 'tc-c-err tc-fw-bold' }, '⚠'));
-		cell.title = _('Not counted: flow offload is active and this router cannot provide the nftables counters trafficctl uses in that mode, so the kernel byte counters stop updating for offloaded connections. Any total here would be far too low. See Settings → Flow Offload.');
+		cell.title = _('Not counted: flow offload is active and the flowtable has no counter, so the kernel byte counters stop updating for offloaded connections. Any total here would be far too low. See Settings → Flow Offload.');
 		return;
 	}
 	if (total == null || total < 0) {
@@ -334,11 +269,11 @@ function renderTotalCell(cell, total, liveVal, since, pending, degraded) {
 	}
 	cell.appendChild(document.createTextNode(fmtBytes(total)));
 	var tip = since
-		? (_('Accumulated since') + ' ' + new Date(since * 1000).toLocaleString())
+		? (_('Accumulated since %s').format(new Date(since * 1000).toLocaleString()))
 		: _('Accumulated on the router');
 	tip += '\n' + _('Resets when the router reboots.');
 	if (liveVal != null && liveVal >= 0) {
-		tip += '\n' + _('Currently tracked connections hold') + ' ' + fmtBytes(liveVal);
+		tip += '\n' + _('Currently tracked connections hold %s').format(fmtBytes(liveVal));
 	}
 	cell.title = tip;
 }
@@ -346,16 +281,10 @@ function renderTotalCell(cell, total, liveVal, since, pending, degraded) {
 function fmtSpeed(bps) {
 	if (!bps || bps < 1) return '—';
 	var bits = bps * 8;
-	if (bits < 1000) return bits.toFixed(0) + ' bit/s';
-	if (bits < 1000000) { var k = bits/1000; return (k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)) + ' Kbit/s'; }
-	if (bits < 1000000000) { var m = bits/1000000; return (m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)) + ' Mbit/s'; }
-	var g = bits/1000000000; return (g % 1 === 0 ? g.toFixed(0) : g.toFixed(2)) + ' Gbit/s';
-}
-function fmtRate(kbit) {
-	if (!kbit || kbit <= 0) return '—';
-	var mbit = kbit / 1000;
-	if (mbit >= 1) return (mbit % 1 === 0 ? mbit.toFixed(0) : mbit.toFixed(1)) + ' Mbit/s';
-	return kbit + ' kbit/s';
+	if (bits < 1000) return bits.toFixed(0) + ' ' + _('bit/s');
+	if (bits < 1000000) { var k = bits/1000; return (k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)) + ' ' + _('Kbit/s'); }
+	if (bits < 1000000000) { var m = bits/1000000; return (m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)) + ' ' + _('Mbit/s'); }
+	var g = bits/1000000000; return (g % 1 === 0 ? g.toFixed(0) : g.toFixed(2)) + ' ' + _('Gbit/s');
 }
 
 // Render a "↓ down / ↑ up" speed cell. Both halves come from the same
@@ -703,14 +632,14 @@ function renderFullGraph(history, limitKbit, width, height) {
 	dlLeg.setAttribute('x', legendX); dlLeg.setAttribute('y', legendY);
 	dlLeg.setAttribute('text-anchor', 'end'); dlLeg.setAttribute('font-size', '9');
 	dlLeg.setAttribute('fill', 'var(--tc-speed)'); dlLeg.setAttribute('font-weight', '600');
-	dlLeg.textContent = '↓ DL';
+	dlLeg.textContent = _('↓ DL');
 	svg.appendChild(dlLeg);
 	if (hasUpload) {
 		var ulLeg = document.createElementNS(ns, 'text');
 		ulLeg.setAttribute('x', legendX); ulLeg.setAttribute('y', legendY + 12);
 		ulLeg.setAttribute('text-anchor', 'end'); ulLeg.setAttribute('font-size', '9');
 		ulLeg.setAttribute('fill', 'var(--tc-ok)'); ulLeg.setAttribute('font-weight', '600');
-		ulLeg.textContent = '↑ UL';
+		ulLeg.textContent = _('↑ UL');
 		svg.appendChild(ulLeg);
 	}
 
@@ -821,7 +750,7 @@ function renderFullGraph(history, limitKbit, width, height) {
 // LAN bridges and the VPN tunnels, and who is responsible for it.
 //
 // Every number here comes from a source that already existed — per-interface
-// kernel counters (trafficctl-ifaces.sh) and the per-device speed map the
+// kernel counters (`trafficctl ifaces`) and the per-device speed map the
 // summary table is already computing — so nothing new is collected or stored
 // on the router.
 
@@ -967,10 +896,10 @@ function buildOverviewPanel(ifaces, ifHistory, speedMap, nameByIp, showOther, on
 
 	// ── headline tiles ──────────────────────────────────────────────────
 	var head = E('div', { 'class': 'tc-ov-tiles' }, [
-		mkOvTile(_('Download') + ' · ' + (primary.label || primary.dev),
-			fmtSpeed(primaryRate.down), fmtBytes(primary.rx_bytes) + ' ' + _('total'), 'tc-c-speed'),
-		mkOvTile(_('Upload') + ' · ' + (primary.label || primary.dev),
-			fmtSpeed(primaryRate.up), fmtBytes(primary.tx_bytes) + ' ' + _('total'), 'tc-c-ok'),
+		mkOvTile(_('Download · %s').format(primary.label || primary.dev),
+			fmtSpeed(primaryRate.down), _('%s total').format(fmtBytes(primary.rx_bytes)), 'tc-c-speed'),
+		mkOvTile(_('Upload · %s').format(primary.label || primary.dev),
+			fmtSpeed(primaryRate.up), _('%s total').format(fmtBytes(primary.tx_bytes)), 'tc-c-ok'),
 		mkOvTile(_('Active devices'), String(activeDevices),
 			_('sending or receiving now'), '')
 	]);
@@ -1059,6 +988,146 @@ function buildOverviewPanel(ifaces, ifHistory, speedMap, nameByIp, showOther, on
 }
 
 var PRIVATE_RE = /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/;
+
+// ── Reverse DNS for the connection table (#165) ─────────────────────────────
+//
+// network.rrdns replies once every query has an answer or its timeout has run
+// out. AdGuard Home in front of dnsmasq (AGH on :53, dnsmasq moved to :54)
+// rate-limits each client to 20 queries a second by default and drops the
+// excess without an answer, and the router itself is one such client. The
+// view used to send every unresolved destination in one batch and throw the
+// reply away if the next device poll (3 s) had started meanwhile, so a device
+// with more than 20 destinations waited out the 5 s timeout on every tick and
+// never showed a name, and each tick sent the same batch again. Now a tick
+// sends at most RDNS_BATCH new lookups, nothing goes out twice while it is in
+// flight, and a reply is kept whenever it arrives. A destination with no
+// answer is retried after RDNS_RETRY_MS rather than shown as "—" for good.
+var RDNS_BATCH = 16;
+var RDNS_TIMEOUT = 5000;
+var RDNS_RETRY_MS = 60000;
+
+function rdnsState() {
+	return { names: {}, misses: {}, pending: {} };
+}
+
+// The destinations of dsts that need a lookup now, at most RDNS_BATCH.
+function rdnsPick(st, dsts, now) {
+	var out = [];
+	for (var i = 0; i < dsts.length && out.length < RDNS_BATCH; i++) {
+		var d = dsts[i];
+		if (st.names[d] !== undefined || st.pending[d]) continue;
+		if (st.misses[d] !== undefined && now - st.misses[d] < RDNS_RETRY_MS) continue;
+		out.push(d);
+	}
+	return out;
+}
+
+// What a host cell shows: the name, null for "no name", undefined while the
+// lookup has not finished.
+function rdnsShown(st, d) {
+	if (st.names[d] !== undefined) return st.names[d];
+	if (st.misses[d] !== undefined && !st.pending[d]) return null;
+	return undefined;
+}
+
+// lookup(addrs) is a promise of { addr: host }; paint(addr, host or null) is
+// called for every address once its answer, or the lack of one, is known.
+function rdnsResolve(st, addrs, lookup, paint, clock) {
+	addrs.forEach(function(d) { st.pending[d] = true; });
+	function done(replies) {
+		var now = clock();
+		addrs.forEach(function(d) {
+			var host = (replies && typeof(replies[d]) === 'string' && replies[d]) || null;
+			delete st.pending[d];
+			if (host) { st.names[d] = host; delete st.misses[d]; }
+			else st.misses[d] = now;
+			paint(d, host);
+		});
+	}
+	return Promise.resolve(addrs.length ? lookup(addrs) : {}).then(done, function() { done(null); });
+}
+
+// ── Names for private destinations (#172) ───────────────────────────────────
+//
+// A private (LAN) destination is never sent to rDNS: the upstream resolver
+// cannot know it, and a PTR query for it only leaks the LAN layout. Most such
+// hosts are known to the router anyway, by a manual alias or a DHCP lease, so
+// the host cell takes the name from there, and shows the bare address when
+// neither has one. The sources are re-read at most every LOCAL_NAMES_TTL ms,
+// not on every device poll.
+var LOCAL_NAMES_TTL = 60000;
+
+// ip -> name. aliases: names_list() rows; leases: luci-rpc getDHCPLeases;
+// leases4Raw: /tmp/dhcp.leases, the fallback when that call is not available.
+// The first source to name an address wins: alias, DHCPv4, DHCPv6.
+function localNames(aliases, leases, leases4Raw) {
+	var m = {};
+	function put(ip, name) {
+		ip = String(ip || '').split('/')[0].toLowerCase();
+		if (!ip || !name || name === '*' || m[ip] !== undefined) return;
+		m[ip] = String(name);
+	}
+	(aliases || []).forEach(function(a) { if (a) put(a.ip, a.name); });
+	var l = leases || {};
+	(l.dhcp_leases || []).forEach(function(x) { if (x) put(x.ipaddr, x.hostname); });
+	String(leases4Raw || '').split('\n').forEach(function(line) {
+		var p = line.trim().split(/\s+/);
+		if (p.length >= 4) put(p[2], p[3]);
+	});
+	(l.dhcp6_leases || []).forEach(function(x) {
+		if (!x) return;
+		put(x.ip6addr, x.hostname);
+		(x.ip6addrs || []).forEach(function(a) { put(a, x.hostname); });
+	});
+	return m;
+}
+
+function localName(m, dst) {
+	return (m && dst && m[String(dst).toLowerCase()]) || null;
+}
+
+// get(now) is a promise of the ip -> name map. fetch() is called only when the
+// map is older than LOCAL_NAMES_TTL, and never twice at once; a failed fetch
+// keeps the previous map and is not retried before the TTL either.
+function localNamesCache(fetch) {
+	var st = { map: {}, at: null, busy: null };
+	return {
+		get: function(now) {
+			if (st.busy) return st.busy;
+			if (st.at !== null && now - st.at < LOCAL_NAMES_TTL) return Promise.resolve(st.map);
+			st.busy = Promise.resolve().then(fetch).then(function(m) {
+				if (m) st.map = m;
+			}, function() {}).then(function() {
+				st.at = now;
+				st.busy = null;
+				return st.map;
+			});
+			return st.busy;
+		}
+	};
+}
+
+// What the host cell of a connection shows: { text, kind }, kind one of
+// name (the backend's), local (alias or lease), resolving (rDNS pending),
+// ip (a private destination nobody named) or none.
+function hostLabel(r, rdnsMode, local) {
+	var dst = r.dst || '';
+	if (r.host) return { text: r.host, kind: 'name' };
+	var n = localName(local, dst);
+	if (n) return { text: n, kind: 'local' };
+	if (rdnsMode && !PRIVATE_RE.test(dst)) return { text: '', kind: 'resolving' };
+	if (dst && PRIVATE_RE.test(dst)) return { text: dst, kind: 'ip' };
+	return { text: '—', kind: 'none' };
+}
+
+// The note under the connection table while rDNS is off: public destinations
+// get no hostname then, and the switch for it sits in the toolbar above.
+function rdnsHint(rdnsOn) {
+	return E('span', { 'class': 'tc-rdns-hint' + (rdnsOn ? ' tc-hidden' : '') }, [
+		' ' + _('Hostnames of public destinations are not looked up.') + ' ',
+		E('a', { 'href': '#tm-rdns', 'class': 'tc-link tc-rdns-hint-link' }, _('Turn on rDNS'))
+	]);
+}
 
 // ── Rate-limit targets that are not a single device ─────────────────────────
 //
@@ -1155,7 +1224,19 @@ function buildGroupedTable(groups, sortCol, sortDir) {
 	return E('div', { 'class': 'table tc-table' }, [titleRow].concat(rows));
 }
 
-function buildTable(conns, sortCol, sortDir, rdnsMode, hiddenCols) {
+// 'oif' is the uci interface name when the router has one, 'oif_dev' the
+// kernel device it resolved to. Same layout as the overview rows: the device
+// is only worth showing when it differs from the name (#10).
+function oifCell(r) {
+	if (!r.oif) return E('div', { 'class': 'td tc-mono' }, E('span', { 'class': 'tc-c-faint' }, '—'));
+	var cell = E('div', { 'class': 'td tc-mono' }, escHtml(r.oif));
+	if (r.oif_dev && r.oif_dev !== r.oif) {
+		cell.appendChild(E('span', { 'class': 'tc-c-faint tc-ov-ifdev' }, ' ' + escHtml(r.oif_dev)));
+	}
+	return cell;
+}
+
+function buildTable(conns, sortCol, sortDir, rdnsMode, hiddenCols, local) {
 	var allCols = [
 		{ key:'proto',   label: _('Proto'),    num:false },
 		{ key:'dst',     label: _('Dst IP'),   num:false },
@@ -1191,13 +1272,15 @@ function buildTable(conns, sortCol, sortDir, rdnsMode, hiddenCols) {
 			           'class':'tc-link', 'onclick': 'event.stopPropagation()' }, dst)
 			: '';
 
+		var hl = hostLabel(r, rdnsMode, local);
 		var hostCell = E('div', { 'class': 'td', 'data-dst': dst });
-		if (r.host) {
-			hostCell.textContent = r.host;
-		} else if (rdnsMode && !PRIVATE_RE.test(dst)) {
+		if (hl.kind === 'resolving') {
 			hostCell.innerHTML = '<span class="tc-c-faint" style="font-style:italic">' + _('resolving…') + '</span>';
+		} else if (hl.kind === 'ip') {
+			hostCell.appendChild(E('span', { 'class': 'tc-c-faint tc-mono' }, hl.text));
 		} else {
-			hostCell.textContent = '—';
+			hostCell.textContent = hl.text;
+			if (hl.kind === 'local') hostCell.title = _('Name from this router: device alias or DHCP lease');
 		}
 
 		var cellMap = {
@@ -1208,7 +1291,7 @@ function buildTable(conns, sortCol, sortDir, rdnsMode, hiddenCols) {
 			service: E('div', { 'class': 'td tc-c-speed' }, escHtml(r.service || (SERVICE_PORTS[r.port]||''))),
 			bytes:   E('div', { 'class': 'td tc-right tc-mono tc-fw-bold' }, fmtBytes(r.bytes)),
 			state:   E('div', { 'class': 'td tc-fw-bold' + scCls }, state),
-			oif:     E('div', { 'class': 'td tc-mono' }, r.oif ? escHtml(r.oif) : E('span', { 'class': 'tc-c-faint' }, '—'))
+			oif:     oifCell(r)
 		};
 		var cells = cols.map(function(c) { return cellMap[c.key]; });
 		return E('div', { 'class': 'tr' }, cells);
@@ -1270,6 +1353,7 @@ function buildSummaryTable(rows, sortCol, sortDir, onSort, onSelect, speedMap, d
 		r._backlog = sh ? sh.backlog : 0;
 		r._throttle_kbit = (r.shape_kbit || 0) > 0 ? r.shape_kbit : (r.rate_limit_kbit || 0);
 		r._throttle_mode = (r.shape_kbit || 0) > 0 ? 'shaper' : ((r.rate_limit_kbit || 0) > 0 ? 'limiter' : 'none');
+		r._throttle_kbit_up = r._throttle_mode === 'shaper' ? (r.shape_kbit_up || 0) : (r.rate_limit_kbit_up || 0);
 	});
 
 	var sorted = rows.slice().sort(function(a, b) {
@@ -1321,7 +1405,7 @@ function buildSummaryTable(rows, sortCol, sortDir, onSort, onSelect, speedMap, d
 		});
 		cellMap.name = E('div', { 'class': 'td tc-fw-bold tc-c-speed tc-name-cell' }, [nameText, renameBtn]);
 		cellMap.ip   = E('div', { 'class': 'td tc-mono' }, escHtml(r.ip));
-		var macEl = r.mac ? E('a', { 'href':'/cgi-bin/luci/admin/network/dhcp','target':'_blank','rel':'noopener','class':'tc-link','title':_('Open DHCP/DNS bindings'),'onclick':'event.stopPropagation()' }, r.mac) : '';
+		var macEl = r.mac ? E('a', { 'href':L.url('admin/network/dhcp'),'target':'_blank','rel':'noopener','class':'tc-link','title':_('Open DHCP/DNS bindings'),'onclick':'event.stopPropagation()' }, r.mac) : '';
 		cellMap.mac  = E('div', { 'class': 'td tc-mono tc-sm tc-c-muted' }, macEl || '');
 
 		// Down and up are measured separately (bytes_in / bytes_out); showing
@@ -1337,7 +1421,7 @@ function buildSummaryTable(rows, sortCol, sortDir, onSort, onSelect, speedMap, d
 		if (sd && (sd.current_up||0) > 1024) { cellMap._speed_up.className = 'td tc-right tc-mono tc-speed-active'; cellMap._speed_up.textContent = fmtSpeed(sd.current_up); }
 		else { cellMap._speed_up.className = 'td tc-right tc-mono tc-speed-idle'; cellMap._speed_up.textContent = sd ? fmtSpeed(sd.current_up||0) : '—'; }
 
-		var sparkTip = r._throttle_kbit > 0 ? (_('Limit') + ': ' + fmtRate(r._throttle_kbit)) : '';
+		var sparkTip = r._throttle_kbit > 0 ? (_('Limit: %s').format(fmtRate(r._throttle_kbit))) : '';
 		cellMap._spark = E('div', { 'class': 'td tc-center', 'style': 'padding:2px 4px', 'data-spark-ip': r.ip, 'data-tip': sparkTip || undefined });
 		var sparkSvg = renderSparkline(speedHistory[r.ip], globalSpeedMax, 60, 20, r._throttle_kbit);
 		if (sparkSvg) cellMap._spark.appendChild(sparkSvg);
@@ -1369,7 +1453,7 @@ function buildSummaryTable(rows, sortCol, sortDir, onSort, onSelect, speedMap, d
 				if (lastTs) {
 					var ago = Math.floor((Date.now()/1000) - lastTs);
 					var agoStr = ago < 60 ? ago + 's' : ago < 3600 ? Math.floor(ago/60) + 'm' : Math.floor(ago/3600) + 'h';
-					tip = _('Last seen') + ': ' + lastType + ', ' + agoStr + ' ' + _('ago');
+					tip = _('Last seen: %s, %s ago').format(lastType, agoStr);
 				}
 			}
 			linkBadge = E('span', { 'class': 'tc-c-faint', 'style': 'cursor:help', 'title': tip }, '?');
@@ -1411,8 +1495,8 @@ function buildSummaryTable(rows, sortCol, sortDir, onSort, onSelect, speedMap, d
 		cellMap.app = E('div', { 'class': 'td tc-center' }, appBadge);
 
 		var throttleBadge;
-		if (r._throttle_mode === 'shaper') { throttleBadge = E('span', { 'class': 'tc-c-speed tc-fw-bold', 'title': _('Shaper (tc/HTB queue)') }, '≈ ' + fmtRate(r._throttle_kbit)); }
-		else if (r._throttle_mode === 'limiter') { throttleBadge = E('span', { 'class': 'tc-c-warn tc-fw-bold', 'title': _('Limiter (nft drop)') }, '⚡ ' + fmtRate(r._throttle_kbit)); }
+		if (r._throttle_mode === 'shaper') { throttleBadge = E('span', { 'class': 'tc-c-speed tc-fw-bold', 'title': _('Shaper (tc/HTB queue)') }, '≈ ' + fmtCeiling(r._throttle_kbit, r._throttle_kbit_up)); }
+		else if (r._throttle_mode === 'limiter') { throttleBadge = E('span', { 'class': 'tc-c-warn tc-fw-bold', 'title': _('Limiter (nft drop)') }, '⚡ ' + fmtCeiling(r._throttle_kbit, r._throttle_kbit_up)); }
 		else { throttleBadge = E('span', { 'class': 'tc-c-faint' }, '—'); }
 		cellMap._throttle_kbit = E('div', { 'class': 'td tc-center' }, throttleBadge);
 
@@ -1425,7 +1509,7 @@ function buildSummaryTable(rows, sortCol, sortDir, onSort, onSelect, speedMap, d
 		cellMap._backlog = E('div', { 'class': 'td tc-center', 'data-backlog-ip': r.ip }, backlogBadge);
 
 		var cells = visibleCols.map(function(c) { return cellMap[c.key]; });
-		var row = E('div', { 'class': 'tr', 'title': _('Click to inspect') + ' ' + r.name }, cells);
+		var row = E('div', { 'class': 'tr', 'title': _('Click to inspect %s').format(r.name) }, cells);
 		row.addEventListener('click', function() { addRecentDevice(r.ip, r.name); onSelect(r.ip, r.name); });
 		return row;
 	});
@@ -1437,6 +1521,13 @@ function setStatus(el, type, msg) {
 	var cls = {loading: '', ok: 'success', error: 'error', action: 'warning'};
 	el.className = 'alert-message ' + (cls[type] || '');
 	el.innerHTML = type === 'loading' ? '<span class="tc-spinner"></span>'+escHtml(msg) : escHtml(msg);
+}
+
+// setStatus rewrites className wholesale, which drops the tc-hidden the status
+// element starts with — so putting it back has to be explicit.
+function clearStatus(el) {
+	el.className = 'tc-hidden';
+	el.innerHTML = '';
 }
 
 function updateUrlParams(opts) {
@@ -1519,7 +1610,7 @@ function buildExtendedStatsPanel(ip, shapeMap, dropMap, speedMap) {
 		}
 		if (sm.memory_used != null) addRow(_('Queue memory'), fmtBytes(sm.memory_used), null);
 		if (sm.lended != null || sm.borrowed != null) {
-			addRow(_('Lended') + ' / ' + _('Borrowed'), (sm.lended || 0) + ' / ' + (sm.borrowed || 0), null);
+			addRow(_('Lended / Borrowed'), (sm.lended || 0) + ' / ' + (sm.borrowed || 0), null);
 		}
 		if (spd && sm.rate_kbit > 0) {
 			var currentBps = spd.current || 0;
@@ -1612,7 +1703,7 @@ function buildExtendedStatsLegend(shapeMap, dropMap) {
 	}
 
 	return E('div', { 'class': 'tc-ext-panel tc-ext-panel--sticky' }, [
-		E('div', { 'class': 'tc-ext-panel__title' }, _('Extended Statistics') + ' (' + _('all devices') + ')'),
+		E('div', { 'class': 'tc-ext-panel__title' }, _('Extended Statistics (all devices)')),
 		E('div', { 'class': 'tc-ext-col-flex' }, rows)
 	]);
 }
@@ -1837,13 +1928,13 @@ return view.extend({
 	_deviceTimer:  null,
 	_pollMode:     null,
 	_onPopState:   null,
-	_rdnsCache:    {},
+	_rdns:         rdnsState(),
+	_localNames:   null,
 	_sortCol:    'bytes',
 	_sortDir:    'desc',
 	_sumCol:     'name',
 	_sumDir:     'asc',
 	_hiddenCols: {},
-	_queryGen:   0,
 
 	load: function() {
 		// config_get rides along with the leases so the router-wide Poll and
@@ -1881,6 +1972,15 @@ return view.extend({
 		});
 		devices.sort(function(a, b) { return a.name.localeCompare(b.name); });
 
+		// Names for the private destinations of the connection table. The
+		// lease file read above stands in for DHCPv4 if luci-rpc is denied.
+		self._localNames = localNamesCache(function() {
+			return Promise.all([
+				callNamesList().catch(function() { return []; }),
+				callDHCPLeases().catch(function() { return {}; })
+			]).then(function(r) { return localNames(r[0], r[1], leasesRaw); });
+		});
+
 		var savedIp = opts.lastIp || '__all__';
 
 		function onDeviceSelect(value) {
@@ -1891,6 +1991,8 @@ return view.extend({
 			}
 			renderRecentChips();
 			updateModeUI();
+			// The split row describes the device it was opened for.
+			_upPinned = false;
 			runQuery();
 		}
 
@@ -2033,7 +2135,11 @@ return view.extend({
 		});
 		var rdnsCheck = mkToggle('tm-rdns', _('rDNS'), opts.rdns, function() {
 			var o = loadOpts(); o.rdns = this.checked; saveOpts(o); updateUrlParams(o);
+			var on = this.checked;
+			Array.prototype.forEach.call(connsDiv.querySelectorAll('.tc-rdns-hint'),
+				function(h) { h.classList.toggle('tc-hidden', on); });
 		});
+		rdnsCheck.title = _('Look up hostnames of public destinations by reverse DNS');
 		var extStatsCheck = mkToggle('tm-extended', _('Extended'), opts.extendedStats, function() {
 			var o = loadOpts(); o.extendedStats = this.checked; saveOpts(o); updateUrlParams(o);
 			extStatsDiv.classList.toggle('tc-hidden', !this.checked);
@@ -2099,7 +2205,7 @@ return view.extend({
 			defaultsSaveBtn.disabled = true;
 			defaultsSaveStatus.textContent = _('Saving…');
 			defaultsSaveStatus.style.color = 'var(--tc-muted)';
-			callConfigSet(null, null, null, null, poll, win).then(function(res) {
+			callConfigSet(undefined, undefined, undefined, undefined, poll, win).then(function(res) {
 				var ok = res && res.ok;
 				defaultsSaveStatus.textContent = ok ? '✓' : ('✗ ' + ((res && res.msg) || ''));
 				defaultsSaveStatus.style.color = ok ? 'var(--tc-ok)' : 'var(--tc-err)';
@@ -2133,34 +2239,59 @@ return view.extend({
 		});
 
 		var statusDiv = E('div', { 'class': 'tc-hidden' });
+
+		// #106: a refresh that runs on a timer must not announce itself on the
+		// status line. It gets its own indicator, which cannot disturb the
+		// page: a fixed-size slot that is always in the layout and is only
+		// faded in, never displayed or hidden (tc-hidden is display:none, which
+		// is exactly the reflow being fixed). It waits before showing, so on a
+		// router that answers quickly it never appears at all — a spinner that
+		// blinks for 80ms every two seconds is still a flash.
+		//
+		// A refresh reports its own health HERE and nowhere else. The status
+		// line belongs to what the operator did: every other poller in this
+		// view discards its errors outright, and these two were the only ones
+		// writing to a shared element, which is the whole of #106.
+		var pollSpinner = E('span', { 'class': 'tc-poll-spinner' });
+		var _pollBusy = 0, _pollShowTimer = null;
+		function pollStart() {
+			_pollBusy++;
+			if (_pollShowTimer === null) {
+				_pollShowTimer = setTimeout(function() {
+					_pollShowTimer = null;
+					if (_pollBusy > 0) pollSpinner.classList.add('is-busy');
+				}, 250);
+			}
+		}
+		// err: the message when this refresh failed, nothing when it worked.
+		function pollEnd(err) {
+			if (_pollBusy > 0) _pollBusy--;
+			if (_pollBusy > 0) return;
+			if (_pollShowTimer !== null) { clearTimeout(_pollShowTimer); _pollShowTimer = null; }
+			pollSpinner.classList.remove('is-busy');
+			pollSpinner.classList.toggle('is-error', !!err);
+			pollSpinner.title = err || '';
+		}
 		var statsDiv  = E('div', { 'style': 'margin:8px 0', 'class': opts.showStats === false ? 'tc-hidden' : '' });
 		var connsDiv  = E('div', { 'class': opts.showConns === false ? 'tc-hidden' : '' });
 
-		function _rdnsBatch(addrs, gen) {
+		function paintHost(dst, host) {
+			Array.prototype.forEach.call(
+				connsDiv.querySelectorAll('[data-dst="'+dst+'"]'),
+				function(cell) {
+					if (host) { cell.textContent = host; cell.style.color = ''; }
+					else { cell.innerHTML = '<span class="tc-c-faint">—</span>'; }
+				}
+			);
+		}
+
+		// No generation check: a name is a name whichever poll asked for it,
+		// and the cells are looked up in the table on screen when it lands.
+		function _rdnsBatch(addrs) {
 			if (!addrs.length) return;
-			callNetworkRrdnsLookup(addrs, 5000, addrs.length).then(function(replies) {
-				if (gen !== self._queryGen) return;
-				addrs.forEach(function(dst) {
-					var host = (replies && replies[dst]) || null;
-					self._rdnsCache[dst] = host;
-					Array.prototype.forEach.call(
-						connsDiv.querySelectorAll('[data-dst="'+dst+'"]'),
-						function(cell) {
-							if (host) { cell.textContent = host; cell.style.color = ''; }
-							else { cell.innerHTML = '<span class="tc-c-faint">—</span>'; }
-						}
-					);
-				});
-			}).catch(function() {
-				if (gen !== self._queryGen) return;
-				addrs.forEach(function(dst) {
-					self._rdnsCache[dst] = null;
-					Array.prototype.forEach.call(
-						connsDiv.querySelectorAll('[data-dst="'+dst+'"]'),
-						function(cell) { cell.innerHTML = '<span class="tc-c-faint">—</span>'; }
-					);
-				});
-			});
+			rdnsResolve(self._rdns, addrs, function(a) {
+				return callNetworkRrdnsLookup(a, RDNS_TIMEOUT, a.length);
+			}, paintHost, Date.now);
 		}
 
 		// Speed graph popup on spark cell hover
@@ -2242,10 +2373,21 @@ return view.extend({
 		}
 		updateInetBtn(false);
 
-		function updateWifiBtn(wifiBlocked, hasMac) {
-			if (!hasMac) { wifiBtn.classList.add('tc-hidden'); return; }
+		// filter is the backend's wifi_filter: "none" on a router without any
+		// wifi-iface (wired-only builds), "temporary" where the optional
+		// hostapd-utils is missing and a block is only a timed hostapd ban,
+		// "full" otherwise. Older backends send nothing, read as "full". An
+		// existing block is always offered for removal, whatever the router
+		// can do now.
+		function updateWifiBtn(wifiBlocked, hasMac, filter) {
+			if (!hasMac || (filter === 'none' && !wifiBlocked)) { wifiBtn.classList.add('tc-hidden'); return; }
 			wifiBtn.classList.remove('tc-hidden');
 			wifiBtn.disabled = false;
+			if (filter === 'temporary') {
+				wifiBtn.setAttribute('data-tip', _('hostapd-utils is not installed: a WiFi block lasts one hour and does not reach the running radio ACL. Install hostapd-utils for permanent blocks.'));
+			} else {
+				wifiBtn.removeAttribute('data-tip');
+			}
 			if (wifiBlocked) {
 				wifiBtn.textContent = _('Unblock WiFi');
 				wifiBtn.className = 'cbi-button cbi-button-positive';
@@ -2264,6 +2406,9 @@ return view.extend({
 		// it would close the field (and overwrite what is being typed) a few
 		// seconds after it was opened.
 		var _customPinned = false;
+		// The upload row's counterpart: set while the operator has it open
+		// for editing, so the poll does not refill or close it under them.
+		var _upPinned = false;
 		var _modeSelected = 'shaper';
 
 		var rateChipsRow = E('div', {'class':'tc-chips-row'});
@@ -2302,8 +2447,8 @@ return view.extend({
 			'class': 'tc-custom-input' });
 		var customUnitBtns = E('span', {'class':'tc-custom-unit-btns'});
 		var _customUnit = 'mbit';
-		var mbitBtn = E('span', {'style':'padding:4px 8px;font-size:11px;cursor:pointer;background:var(--tc-speed);color:#fff'}, 'Mbit/s');
-		var kbitBtn = E('span', {'style':'padding:4px 8px;font-size:11px;cursor:pointer;background:var(--tc-bg);color:currentColor'}, 'kbit/s');
+		var mbitBtn = E('span', {'style':'padding:4px 8px;font-size:11px;cursor:pointer;background:var(--tc-speed);color:#fff'}, _('Mbit/s'));
+		var kbitBtn = E('span', {'style':'padding:4px 8px;font-size:11px;cursor:pointer;background:var(--tc-bg);color:currentColor'}, _('kbit/s'));
 		function updateUnitBtns() {
 			mbitBtn.style.background = _customUnit === 'mbit' ? 'var(--tc-speed)' : 'var(--tc-bg)';
 			mbitBtn.style.color = _customUnit === 'mbit' ? '#fff' : 'currentColor';
@@ -2369,12 +2514,28 @@ return view.extend({
 		var upToggleBtn = E('span', {'class': 'tc-chip',
 			'data-tip': _('Give upload its own ceiling instead of matching download')
 		}, '⇅ ' + _('Split up/down'));
-		upToggleBtn.addEventListener('click', function() {
-			upRow.classList.toggle('tc-hidden');
-			var on = !upRow.classList.contains('tc-hidden');
+		function showUpRow(on) {
+			upRow.classList.toggle('tc-hidden', !on);
 			upToggleBtn.classList.toggle('tc-chip--active', on);
-			if (on) { upInput.focus(); } else { upInput.value = ''; }
+			if (!on) { upInput.value = ''; }
+		}
+		upToggleBtn.addEventListener('click', function() {
+			var on = upRow.classList.contains('tc-hidden');
+			showUpRow(on);
+			_upPinned = on;
+			if (on) { upInput.focus(); }
 			updateScopeExplain();
+		});
+		// The row has no button of its own: Enter applies the pair, as does
+		// picking a download rate.
+		upInput.addEventListener('keydown', function(ev) {
+			if (ev.key !== 'Enter') { return; }
+			ev.preventDefault();
+			if (getRateKbit() === '0') {
+				setStatus(statusDiv, 'error', _('Pick a download speed as well: the upload one is applied with it.'));
+				return;
+			}
+			applyRate();
 		});
 		rateChipsRow.appendChild(upToggleBtn);
 
@@ -2488,7 +2649,7 @@ return view.extend({
 			// this row exists on the first render.
 			if (!scopeExplain) { return; }
 			var t = (scopeInput.value || 'all').trim();
-			var shown = (t === 'all' || t === 'any') ? _('every device') : t;
+			var whole = (t === 'all' || t === 'any' || t === '0.0.0.0/0');
 			var kbit = parseInt(getRateKbit(), 10);
 			// The sentence has to quote the rate that will actually be applied.
 			// Naming only the download figure while a split ceiling is set would
@@ -2501,18 +2662,26 @@ return view.extend({
 				: fmtRate(kbit);
 			// A split ceiling is two buckets, one per direction, so the aggregate
 			// wording changes with it.
-			var sharedTail = (kbitUp && kbitUp !== kbit)
-				? _('between them — one bucket per direction for the whole subnet.')
-				: _('between them — one bucket for the whole subnet.');
+			var split = !!(kbitUp && kbitUp !== kbit);
 			if (!kbit || kbit <= 0) {
 				scopeExplain.textContent =
 					_('Pick a rate to apply it to this target, or Off to remove its limit.');
 			} else if (_scopeSelected === 'shared') {
-				scopeExplain.textContent = _('All of') + ' ' + shown + ' ' + _('share') + ' ' +
-					rateWords + ' ' + sharedTail;
+				// One format string per sentence, so a translation can put the
+				// target and the rate where its grammar wants them.
+				if (whole) {
+					scopeExplain.textContent = (split
+						? _('All devices share %s between them — one bucket per direction for the whole network.')
+						: _('All devices share %s between them — one bucket for the whole network.')).format(rateWords);
+				} else {
+					scopeExplain.textContent = (split
+						? _('All of %s share %s between them — one bucket per direction for the whole subnet.')
+						: _('All of %s share %s between them — one bucket for the whole subnet.')).format(t, rateWords);
+				}
 			} else {
-				scopeExplain.textContent = _('Every device in') + ' ' + shown + ' ' +
-					_('may use') + ' ' + rateWords + ' ' + _('of its own.');
+				scopeExplain.textContent = whole
+					? _('Every device may use %s of its own.').format(rateWords)
+					: _('Every device in %s may use %s of its own.').format(t, rateWords);
 			}
 
 			var bad = !targetIsMonitored(t);
@@ -2552,7 +2721,7 @@ return view.extend({
 
 		function removeSubnetLimit(target, mode, btn) {
 			btn.disabled = true;
-			setStatus(statusDiv, 'loading', _('Removing limit on') + ' ' + target + '…');
+			setStatus(statusDiv, 'loading', _('Removing limit on %s…').format(target));
 			callRatelimit(target, 0, '', mode).then(function(res) {
 				setStatus(statusDiv, (res && res.ok) ? 'ok' : 'error',
 					(res && res.msg) || _('Throttle removed'));
@@ -2591,7 +2760,7 @@ return view.extend({
 					}, isShared ? _('shared between them') : _('each')),
 					E('span', {'class':'tc-c-muted tc-subnet-limits__drops'},
 						l.packets > 0
-							? (String(l.packets) + ' ' + _('packets dropped') + ' (' + fmtBytes(l.bytes) + ')')
+							? (_('%d packets dropped (%s)').format(l.packets, fmtBytes(l.bytes)))
 							: _('nothing dropped yet')),
 					removeBtn
 				]));
@@ -2604,8 +2773,8 @@ return view.extend({
 			list.forEach(function(s) {
 				if (!s || !s.cidr) { return; }
 				addSubnetChip(s.cidr, s.cidr, s.kind === 'routed'
-					? (_('Routed via') + ' ' + s.device)
-					: (_('On') + ' ' + s.device));
+					? (_('Routed via %s').format(s.device))
+					: (_('On %s').format(s.device)));
 			});
 			updateSubnetChips();
 			updateScopeExplain();
@@ -2624,6 +2793,7 @@ return view.extend({
 			scopeRow,
 			rateChipsRow,
 			customRow,
+			upRow,
 			subnetLimitsBox
 		]);
 
@@ -2638,12 +2808,33 @@ return view.extend({
 			setValue: function(v) { _modeSelected = v; updateModeToggle(); },
 			el: modeToggle
 		};
+		// shaping is the backend's capability: "none" without tc (the
+		// package trafficctl-shaper is not installed), "nohtb" without the
+		// HTB qdisc module, "download" without kmod-ifb, "full" otherwise.
+		// Older backends send nothing, read as "full". A shape already in
+		// force keeps the Shaper choice, so it can still be changed or
+		// removed.
+		var SHAPER_TIP = shaperBtn.getAttribute('data-tip');
+		function updateShaperBtn(shaping, curShapeRate) {
+			var hide = shaping === 'none' && !(curShapeRate > 0);
+			if (hide) shaperBtn.classList.add('tc-hidden');
+			else shaperBtn.classList.remove('tc-hidden');
+			var tip = SHAPER_TIP;
+			if (shaping === 'none') {
+				tip = _('Traffic shaping needs tc: install the trafficctl-shaper package.');
+			} else if (shaping === 'nohtb') {
+				tip = _('The HTB qdisc (kmod-sched-core) is not available: install the trafficctl-shaper package.');
+			} else if (shaping === 'download') {
+				tip = _('kmod-ifb is not installed: the shaper limits download only.');
+			}
+			shaperBtn.setAttribute('data-tip', tip);
+			if (hide && _modeSelected === 'shaper') modePick.setValue('limiter');
+		}
 		function getRateKbit() {
 			if (_rateSelected !== 'custom') return _rateSelected;
 			var n = parseFloat(customInput.value);
 			if (!n || n <= 0) return '0';
-			if (_customUnit === 'mbit') return String(Math.round(n * 1000));
-			return String(Math.round(n));
+			return String(Math.min(Math.round(_customUnit === 'mbit' ? n * 1000 : n), RPC_INT_MAX));
 		}
 
 		// Empty string means symmetric — never 0, which the backend would have
@@ -2652,7 +2843,7 @@ return view.extend({
 			if (upRow.classList.contains('tc-hidden')) return '';
 			var n = parseFloat(upInput.value);
 			if (!n || n <= 0) return '';
-			return String(_upUnit === 'mbit' ? Math.round(n * 1000) : Math.round(n));
+			return String(Math.min(Math.round(_upUnit === 'mbit' ? n * 1000 : n), RPC_INT_MAX));
 		}
 
 		// How the pending action is described. Naming one figure when the
@@ -2670,15 +2861,24 @@ return view.extend({
 			var name = '';
 			var kbit = getRateKbit();
 			var kbitUp = getRateKbitUp();
+			_upPinned = false;
 			// A block target has no single tc classid, so the shaper can't
 			// express it — force the limiter rather than silently doing nothing.
 			var mode = all ? 'limiter' : _modeSelected;
 			var scope = all ? _scopeSelected : '';
 
 			if (all && kbit !== '0') {
+				// One click here limits every device on the target, so it is
+				// asked first, in the same sentence the panel shows.
+				if (!window.confirm(scopeExplain.textContent + '\n\n' + _('Apply this limit now?'))) {
+					ratePick.setValue('0');
+					customRow.classList.add('tc-hidden');
+					_customPinned = false;
+					return;
+				}
 				setStatus(statusDiv, 'loading',
 					_('Limiting') + ' ' + ip + ' → ' + rateLabel(kbit, kbitUp) + ' (' + scope + ')…');
-				callRatelimit(ip, parseInt(kbit), name, scope, kbitUp ? parseInt(kbitUp) : null).then(function(res) {
+				callRatelimit(ip, parseInt(kbit), name, scope, kbitUp ? parseInt(kbitUp) : undefined).then(function(res) {
 					setStatus(statusDiv, (res && res.ok) ? 'action' : 'error', (res && res.msg) || '?');
 					runQuery();
 				}).catch(function(e) { setStatus(statusDiv, 'error', '✗ '+e.message); });
@@ -2695,18 +2895,26 @@ return view.extend({
 
 			if (kbit === '0') {
 				setStatus(statusDiv, 'loading', _('Removing throttle…'));
+				// Both are removed, whichever is set, and the message names
+				// what was there: "rate limit removed" after taking a shape off
+				// read as if the shape were still in place.
+				var dr = (self._devRate && self._devRate.ip === ip) ? self._devRate : {};
+				var hadShape = dr.shape > 0, hadLimit = dr.limit > 0;
 				Promise.all([
 					callRatelimit(ip, 0, name),
 					callShapeRemove(ip, name)
 				]).then(function(results) {
-					var res = results[0] || {};
-					setStatus(statusDiv, 'ok', res.msg || _('Throttle removed'));
+					var lim = results[0] || {}, shp = results[1] || {};
+					var msgs = [];
+					if (hadLimit || !hadShape) msgs.push(lim.msg);
+					if (hadShape) msgs.push(shp.msg);
+					setStatus(statusDiv, 'ok', msgs.filter(Boolean).join('; ') || _('Throttle removed'));
 					runQuery();
 				}).catch(function(e) { setStatus(statusDiv, 'error', '✗ '+e.message); });
 			} else if (mode === 'shaper') {
 				setStatus(statusDiv, 'loading', _('Shaping') + ' → ' + rateLabel(kbit, kbitUp) + '…');
 				callRatelimit(ip, 0, name)
-					.then(function() { return callShapeAdd(ip, parseInt(kbit), name, kbitUp ? parseInt(kbitUp) : null); })
+					.then(function() { return callShapeAdd(ip, parseInt(kbit), name, kbitUp ? parseInt(kbitUp) : undefined); })
 					.then(function(res) {
 						setStatus(statusDiv, (res && res.ok) ? 'action' : 'error', (res && res.msg) || '?');
 						runQuery();
@@ -2715,7 +2923,7 @@ return view.extend({
 			} else {
 				setStatus(statusDiv, 'loading', _('Limiting') + ' → ' + rateLabel(kbit, kbitUp) + '…');
 				callShapeRemove(ip, name)
-					.then(function() { return callRatelimit(ip, parseInt(kbit), name, '', kbitUp ? parseInt(kbitUp) : null); })
+					.then(function() { return callRatelimit(ip, parseInt(kbit), name, '', kbitUp ? parseInt(kbitUp) : undefined); })
 					.then(function(res) {
 						setStatus(statusDiv, (res && res.ok) ? 'action' : 'error', (res && res.msg) || '?');
 						runQuery();
@@ -2729,8 +2937,24 @@ return view.extend({
 
 		function isAllMode() { return searchSelect.getValue() === '__all__'; }
 
+		// Which target the rate chips were last set for. The panel is shared
+		// between the devices and the network-wide target, and the chips are
+		// synced from a device only by its poll: left as they were, a device's
+		// 10 Mbit/s showed as picked on the network-wide panel, read as a limit
+		// on every device, and a click there limits every device at once.
+		var _panelFor = null;
+
 		function updateModeUI() {
 			var all = isAllMode();
+			var target = searchSelect.getValue();
+			if (target !== _panelFor) {
+				_panelFor = target;
+				_customPinned = false;
+				customRow.classList.add('tc-hidden');
+				showUpRow(false);
+				_upPinned = false;
+				ratePick.setValue('0');
+			}
 			actionRow.classList.toggle('tc-hidden', all);
 			// The throttle panel used to be hidden in all-devices mode, which
 			// left no way to limit a subnet or the whole network at all.
@@ -3025,10 +3249,10 @@ return view.extend({
 						time: now
 					};
 
-					// Lifetime totals, accumulated by trafficctl-totals.sh.
-					// The proto fields arrive as -1 when the router cannot
-					// measure them (nft counters under flow offload), and that
-					// -1 is carried through untouched so the cell can say so
+					// Lifetime totals, accumulated by `trafficctl totals`.
+					// The proto fields arrive as -1 when the router has no
+					// split for them (a total from the old nft counter maps),
+					// and that -1 is carried through untouched so the cell can say so
 					// instead of printing a zero nobody can explain.
 					var tcpT = (d.bytes_tcp_total == null) ? -1 : Number(d.bytes_tcp_total);
 					var udpT = (d.bytes_udp_total == null) ? -1 : Number(d.bytes_udp_total);
@@ -3082,14 +3306,21 @@ return view.extend({
 		function runSingle(ip) {
 			var o = loadOpts();
 			var proto = (o.proto && o.proto !== 'all') ? o.proto : '';
-			self._queryGen++;
-			var gen = self._queryGen;
+			pollStart();
 
-			setStatus(statusDiv, 'loading', _('Running…'));
-
-			callDevice(ip, proto).then(function(data) {
+			Promise.all([
+				callDevice(ip, proto),
+				self._localNames.get(Date.now())
+			]).then(function(res) {
+				var data = res[0], local = res[1];
+				// The panel moved on while this was in flight: its rate
+				// belongs to a device no longer shown.
+				if (searchSelect.getValue() !== ip) {
+					pollEnd();
+					return;
+				}
 				if (!data || data.error) {
-					setStatus(statusDiv, 'error', (data && data.error) || _('Unknown error'));
+					pollEnd((data && data.error) || _('Unknown error'));
 					return;
 				}
 
@@ -3098,10 +3329,10 @@ return view.extend({
 					var protoUdp = Number(data.protocols.udp) || 0;
 					var protoOther = Number(data.protocols.other) || 0;
 					var connCount = protoTcp + protoUdp + protoOther;
-					var parts = [_('Connections') + ': <b>'+connCount+'</b>'];
+					var parts = [_('Connections: <b>%d</b>').format(connCount)];
 					if (connCount > 0) {
-						parts.push('TCP: <b>'+protoTcp+'</b>');
-						parts.push('UDP: <b>'+protoUdp+'</b>');
+						parts.push(_('TCP: <b>%d</b>').format(protoTcp));
+						parts.push(_('UDP: <b>%d</b>').format(protoUdp));
 						if (data.tcp_states) {
 							Object.keys(data.tcp_states).forEach(function(s) {
 								parts.push(escHtml(s)+': <b>'+(Number(data.tcp_states[s]) || 0)+'</b>');
@@ -3109,15 +3340,15 @@ return view.extend({
 						}
 					}
 					if ((data.shape_kbit || 0) > 0) {
-						parts.push(_('Shaped') + ': <b style="color:var(--tc-speed)">🌊 '+fmtRate(data.shape_kbit)+'</b>');
+						parts.push(_('Shaped: <b style="color:var(--tc-speed)">🌊 %s</b>').format(fmtCeiling(data.shape_kbit, data.shape_kbit_up)));
 						var sm = self._shapeMap[data.ip || searchSelect.getValue()] || {};
-						if ((sm.backlog||0) > 0) parts.push(_('Queued') + ': <b style="color:var(--tc-speed)">'+fmtBytes(sm.backlog)+'</b>');
-						if ((sm.bytes||0) > 0) parts.push(_('Passed') + ': <b>'+fmtBytes(sm.bytes)+'</b>');
+						if ((sm.backlog||0) > 0) parts.push(_('Queued: <b style="color:var(--tc-speed)">%s</b>').format(fmtBytes(sm.backlog)));
+						if ((sm.bytes||0) > 0) parts.push(_('Passed: <b>%s</b>').format(fmtBytes(sm.bytes)));
 					} else if ((data.rate_limit_kbit || 0) > 0) {
-						parts.push(_('Speed limit') + ': <b style="color:var(--tc-warn)">⚡ '+fmtRate(data.rate_limit_kbit)+'</b>');
+						parts.push(_('Speed limit: <b style="color:var(--tc-warn)">⚡ %s</b>').format(fmtCeiling(data.rate_limit_kbit, data.rate_limit_kbit_up)));
 						var dm = self._dropMap[data.ip || searchSelect.getValue()] || {};
 						if ((dm.packets||0) > 0) {
-							parts.push(_('Dropped') + ': <b style="color:var(--tc-err)">🚫 '+(Number(dm.packets) || 0)+' pkts / '+fmtBytes(dm.bytes||0)+'</b>');
+							parts.push(_('Dropped: <b style="color:var(--tc-err)">🚫 %d pkts / %s</b>').format(Number(dm.packets) || 0, fmtBytes(dm.bytes||0)));
 						}
 					}
 					// Listed but still associated is not a block, so it must not
@@ -3130,21 +3361,24 @@ return view.extend({
 					} else if (data.wifi_blocked) {
 						wifiPart = ' &nbsp;|&nbsp; <b style="color:var(--tc-warn)">📵 ' + _('WiFi blocked') + '</b> ('+escHtml(data.mac||'') + ')';
 					} else {
-						wifiPart = data.mac ? ' &nbsp;|&nbsp; <span style="color:var(--tc-faint)">MAC: '+escHtml(data.mac)+'</span>' : '';
+						wifiPart = data.mac ? ' &nbsp;|&nbsp; <span style="color:var(--tc-faint)">' + _('MAC:') + ' ' + escHtml(data.mac) + '</span>' : '';
 					}
 					statsDiv.className = 'alert-message ' + (data.blocked ? 'error' : 'info');
 					statsDiv.innerHTML = (data.blocked
-						? '<b>⛔ ' + _('BLOCKED') + '</b> — '+(Number(data.block_packets) || 0)+' pkts, '+fmtBytes(Number(data.block_bytes) || 0)+' ' + _('dropped') + ' &nbsp;|&nbsp; '
+						? '<b>⛔ ' + _('BLOCKED') + '</b> — ' + _('%d pkts, %s dropped').format(Number(data.block_packets) || 0, fmtBytes(Number(data.block_bytes) || 0)) + ' &nbsp;|&nbsp; '
 						: '') + parts.join(' &nbsp;|&nbsp; ') + wifiPart;
 				}
 
 				updateInetBtn(data.blocked);
-				updateWifiBtn(data.wifi_blocked, !!data.mac);
+				updateWifiBtn(data.wifi_blocked, !!data.mac, data.wifi_filter);
 
 				var curShapeRate = data.shape_kbit || 0;
 				var curLimitRate = data.rate_limit_kbit || 0;
+				// What Off will be taking away, for its message.
+				self._devRate = { ip: ip, shape: curShapeRate, limit: curLimitRate };
 				var curRate = curShapeRate > 0 ? curShapeRate : curLimitRate;
 				modePick.setValue(curShapeRate > 0 ? 'shaper' : (curLimitRate > 0 ? 'limiter' : 'shaper'));
+				updateShaperBtn(data.shaping, curShapeRate);
 
 				var curRateStr = String(curRate);
 				var matched = RATE_PRESETS.some(function(p) { return p.v === curRateStr; });
@@ -3163,6 +3397,19 @@ return view.extend({
 				} else {
 					ratePick.setValue('0');
 					customRow.classList.add('tc-hidden');
+				}
+
+				// Show the upload ceiling that is installed, so reopening a
+				// device with a split limit does not look symmetric.
+				var curUp = curShapeRate > 0 ? (data.shape_kbit_up || 0) : (data.rate_limit_kbit_up || 0);
+				if (!_upPinned && document.activeElement !== upInput) {
+					var split = curRate > 0 && curUp > 0 && curUp !== curRate;
+					showUpRow(split);
+					if (split) {
+						_upUnit = curUp % 1000 === 0 ? 'mbit' : 'kbit';
+						upInput.value = _upUnit === 'mbit' ? curUp / 1000 : curUp;
+						updateUpUnitBtns();
+					}
 				}
 
 				while (connsDiv.firstChild) connsDiv.removeChild(connsDiv.firstChild);
@@ -3190,7 +3437,7 @@ return view.extend({
 						connsDiv.appendChild(E('p',{'style':'color:var(--tc-faint);font-size:11px;margin-top:6px'},
 							groups.length + ' ' + _('groups from') + ' ' + data.connections.length + ' ' + _('connections') + '. ' + _('Click header to sort.')));
 					} else {
-						tbl = buildTable(data.connections, self._sortCol, self._sortDir, o.rdns, self._connHiddenCols);
+						tbl = buildTable(data.connections, self._sortCol, self._sortDir, o.rdns, self._connHiddenCols, local);
 						Array.prototype.forEach.call(tbl.querySelectorAll('.th'), function(th) {
 							th.addEventListener('click', function() {
 								var col = th.getAttribute('data-col');
@@ -3204,35 +3451,35 @@ return view.extend({
 							});
 						});
 						connsDiv.appendChild(E('div',{'style':'overflow-x:auto'},[tbl]));
-						connsDiv.appendChild(E('p',{'style':'color:var(--tc-faint);font-size:11px;margin-top:6px'},
-							data.connections.length + ' ' + _('connections') + '. ' + _('Click header to sort.')));
+						var hint = rdnsHint(!!o.rdns);
+						hint.querySelector('a').addEventListener('click', function(ev) {
+							ev.preventDefault();
+							var cb = rdnsCheck.querySelector('input');
+							rdnsCheck.scrollIntoView({ block: 'center' });
+							cb.focus();
+						});
+						connsDiv.appendChild(E('p',{'style':'color:var(--tc-faint);font-size:11px;margin-top:6px'}, [
+							data.connections.length + ' ' + _('connections') + '. ' + _('Click header to sort.'),
+							hint
+						]));
 
 						if (o.rdns) {
-							var seen = {}, uncached = [];
+							var seen = {}, dsts = [];
 							data.connections.forEach(function(c) {
 								var dst = c.dst || '';
-								if (!dst || seen[dst] || PRIVATE_RE.test(dst)) return;
+								if (!dst || seen[dst] || PRIVATE_RE.test(dst) || localName(local, dst)) return;
 								seen[dst] = true;
-								if (self._rdnsCache[dst] !== undefined) {
-									var cached = self._rdnsCache[dst];
-									Array.prototype.forEach.call(
-										connsDiv.querySelectorAll('[data-dst="'+dst+'"]'),
-										function(cell) {
-											if (cached) { cell.textContent = cached; cell.style.color = ''; }
-											else { cell.innerHTML = '<span class="tc-c-faint">—</span>'; }
-										}
-									);
-								} else {
-									uncached.push(dst);
-								}
+								dsts.push(dst);
+								var shown = rdnsShown(self._rdns, dst);
+								if (shown !== undefined) paintHost(dst, shown);
 							});
-							_rdnsBatch(uncached, gen);
+							_rdnsBatch(rdnsPick(self._rdns, dsts, Date.now()));
 						}
 					}
 				}
-				setStatus(statusDiv, 'ok', '✓ ' + _('Done'));
+				pollEnd();
 			})
-			.catch(function(e) { setStatus(statusDiv, 'error', '✗ '+e.message); });
+			.catch(function(e) { pollEnd(e.message); });
 		}
 
 		self._tableFilter = null;
@@ -3323,9 +3570,9 @@ return view.extend({
 			}
 
 			var parts = [];
-			parts.push(E('span', {}, [document.createTextNode(_('Active') + ': '), E('b', {}, String(rows.length))]));
-			parts.push(E('span', {}, [document.createTextNode(_('Blocked') + ': '), mkFilterVal('blocked', 'var(--tc-err)', String(blocked))]));
-			parts.push(E('span', {}, [document.createTextNode(_('WiFi') + ': '), mkFilterVal('wifi_blocked', 'var(--tc-warn)', String(wifiBlk))]));
+			parts.push(E('span', {}, [document.createTextNode(_('Active:') + ' '), E('b', {}, String(rows.length))]));
+			parts.push(E('span', {}, [document.createTextNode(_('Blocked:') + ' '), mkFilterVal('blocked', 'var(--tc-err)', String(blocked))]));
+			parts.push(E('span', {}, [document.createTextNode(_('WiFi:') + ' '), mkFilterVal('wifi_blocked', 'var(--tc-warn)', String(wifiBlk))]));
 			// Without this the header counts a device as blocked on the strength of
 			// the uci maclist alone — which is how a router can report "WiFi: 2"
 			// while both of those devices are browsing.
@@ -3333,13 +3580,13 @@ return view.extend({
 				parts.push(E('span', {
 					'style': 'color:var(--tc-err);font-weight:700;cursor:help',
 					'title': _('Devices on the WiFi deny list that are still connected — those blocks are not in effect on the running radio.')
-				}, '⚠ ' + wifiPending + ' ' + _('not applied')));
+				}, '⚠ ' + _('%d not applied').format(wifiPending)));
 			}
-			if (limited > 0) parts.push(E('span', {}, [document.createTextNode(_('Limited') + ': '), mkFilterVal('limited', 'var(--tc-warn)', '⚡' + limited)]));
-			if (shaped > 0) parts.push(E('span', {}, [document.createTextNode(_('Shaped') + ': '), mkFilterVal('shaped', 'var(--tc-speed)', '🌊' + shaped)]));
+			if (limited > 0) parts.push(E('span', {}, [document.createTextNode(_('Limited:') + ' '), mkFilterVal('limited', 'var(--tc-warn)', '⚡' + limited)]));
+			if (shaped > 0) parts.push(E('span', {}, [document.createTextNode(_('Shaped:') + ' '), mkFilterVal('shaped', 'var(--tc-speed)', '🌊' + shaped)]));
 			if (totalDropPkts > 0) {
 				parts.push(E('span', {}, [
-					document.createTextNode(_('Dropped') + ': '), E('b', {'style':'color:var(--tc-err)'}, '🚫' + totalDropPkts)
+					document.createTextNode(_('Dropped:') + ' '), E('b', {'style':'color:var(--tc-err)'}, '🚫' + totalDropPkts)
 				]));
 			}
 
@@ -3357,17 +3604,17 @@ return view.extend({
 				statsDiv.lastChild.addEventListener('click', function() { self._tableFilter = null; renderSummary(rows); });
 			}
 
-			// Says once, in words, what the ⚠ in every byte cell means. The
-			// Flow Offload banner above already explains the mode, but on this
-			// hardware its reassurance — that trafficctl switches to nftables
-			// counters — is exactly what does not hold.
+			// Says once, in words, what the ⚠ in every byte cell means, and
+			// what to do about it: on fw4 without a flowtable counter (22.03)
+			// no nft rule can count offloaded packets, so the fix is on the
+			// operator's side.
 			if (rows.some(function(r) { return r._total_degraded; })) {
 				statsDiv.appendChild(E('div', {
 					'style': 'margin-top:8px;padding:6px 8px;border-left:3px solid var(--tc-err);' +
 						'background:rgba(211,84,0,0.10);font-size:11px'
 				}, [
 					E('strong', {}, '⚠ ' + _('Byte totals unavailable on this router.')),
-					document.createTextNode(' ' + _('Flow offload is active and the kernel does not support the nftables counter maps trafficctl uses in that mode, so byte counters stop updating for offloaded connections. Speeds and totals would be far too low, so they are not shown. Disabling hardware offload in Settings → Flow Offload restores them.'))
+					document.createTextNode(' ' + _('Flow offload is active and the flowtable has no counter (firewall4 on OpenWrt 22.03), so byte counters stop updating for offloaded connections. Speeds and totals would be far too low, so they are not shown. Turn flow offloading off in Settings → Flow Offload, or upgrade to OpenWrt 23.05 or later, to restore them.'))
 				]));
 			}
 
@@ -3410,7 +3657,7 @@ return view.extend({
 		}
 
 		function runAll() {
-			setStatus(statusDiv, 'loading', _('Scanning all devices…'));
+			pollStart();
 
 			callTrafficctl().then(function(rows) {
 				if (!Array.isArray(rows)) rows = [];
@@ -3427,10 +3674,10 @@ return view.extend({
 						netifyMap = m;
 					}).catch(function() {});
 				}
-				setStatus(statusDiv, 'ok', '✓ ' + _('Done'));
+				pollEnd();
 				self._startBytesPoll();
 			})
-			.catch(function(e) { setStatus(statusDiv, 'error', '✗ '+e.message); });
+			.catch(function(e) { pollEnd(e.message); });
 		}
 
 		function updateExtendedStats() {
@@ -3447,6 +3694,11 @@ return view.extend({
 
 		function runQuery() {
 			var ip = searchSelect.getValue();
+			// The poll used to wipe the status line on every tick, which also
+			// disposed of a result belonging to the device just left. Now that
+			// it does not, switching devices has to do it — otherwise
+			// "Limiting 192.168.0.50…" lingers over another device's page.
+			if (self._statusIp !== ip) { clearStatus(statusDiv); self._statusIp = ip; }
 			var o = loadOpts(); o.lastIp = ip; saveOpts(o);
 			updateUrlParams(o);
 			updateModeUI();
@@ -3506,12 +3758,21 @@ return view.extend({
 			var action = inetBtn._action;
 			var fn = action === 'block' ? callBlock : callUnblock;
 			fn(ip, '').then(function(res) {
-				// A block without a known MAC covers IPv4 only, and the backend
-				// says so in msg. Swallowing it here would put the UI back to
-				// reporting a block that does not block (issue #67).
-				if (res && res.ipv6 === false) {
-					setStatus(statusDiv, 'error', (res && res.msg) || '?');
+				// The result is shown whatever it says, like every other action.
+				// Reporting it only when res.ipv6 === false discarded the rest
+				// of what the backend qualifies: "NOT PERSISTENT" (#105) and the
+				// NSS note (#81) are appended to msg on a SUCCESSFUL block, so
+				// blocking a device — the one path that mattered to the reporter
+				// of #105 — said nothing at all.
+				var state;
+				if (!res || !res.ok || res.ipv6 === false) {
+					// A failure, or a block that does not block over v6 (#67).
+					state = 'error';
+				} else {
+					// The device is now cut off, so not green.
+					state = (action === 'block') ? 'action' : 'ok';
 				}
+				setStatus(statusDiv, state, (res && res.msg) || '?');
 				runQuery();
 			}).catch(function(e) {
 				setStatus(statusDiv, 'error', e.message);
@@ -3647,322 +3908,7 @@ return view.extend({
 		}
 
 		// ── Telegram Bot section (lazy-loaded) ─────────────────────────────
-		var tgSection = mkCollapsible(_('Telegram Bot'), null, false);
-		var tgLoaded = false;
-		tgSection.label.addEventListener('click', function() {
-			if (!tgLoaded && !tgSection.body.classList.contains('tc-hidden')) {
-				tgLoaded = true;
-				loadTelegramUI(tgSection.body);
-			}
-		});
-
-		function loadTelegramUI(container) {
-			var statusSpan = E('span', {'style':'font-size:12px;margin-left:8px;color:var(--tc-muted)'}, _('Loading…'));
-			container.appendChild(statusSpan);
-
-			callTelegramGet().then(function(cfg) {
-				while (container.firstChild) container.removeChild(container.firstChild);
-
-				var section = E('div', {'class':'tg-section'});
-				container.appendChild(section);
-
-				// ── Auto-save with debounce ──
-				var saveTimer = null;
-				var setupDone = false;
-				var saveStatus = E('span', {'class':'tg-save-status'});
-				var doSave = function() {
-					if (!setupDone) return;
-					if (saveTimer) clearTimeout(saveTimer);
-					saveTimer = setTimeout(function() {
-						saveStatus.textContent = _('Saving…');
-						saveStatus.style.color = 'var(--tc-muted)';
-						var tk = tokenInput.value;
-						if (tk === '' && cfg.bot_token_set) tk = '***';
-						var inetEl = container.querySelector('#tm-tg-inet');
-						var wifiEl = container.querySelector('#tm-tg-wifi');
-						var limitEl = container.querySelector('#tm-tg-limit');
-						var shapeEl = container.querySelector('#tm-tg-shape');
-						callTelegramSet(
-							container.querySelector('#tm-tg-enabled').checked,
-							tk,
-							chatInput.value,
-							parseInt(cfg.poll_interval) || 3,
-							container.querySelector('#tm-tg-new').checked,
-							container.querySelector('#tm-tg-known').checked,
-							controlMode,
-							templateArea.value,
-							inetEl ? inetEl.checked : cfg.btn_block_inet,
-							wifiEl ? wifiEl.checked : cfg.btn_block_wifi,
-							limitEl ? limitEl.checked : cfg.btn_limiter,
-							shapeEl ? shapeEl.checked : cfg.btn_shaper
-						).then(function(res) {
-							if (res && res.ok) {
-								saveStatus.textContent = '✓';
-								saveStatus.style.color = 'var(--tc-ok)';
-								cfg.bot_token_set = !!(tk && tk !== '***') || cfg.bot_token_set;
-								if (tk && tk !== '***') {
-									tokenInput.value = '';
-									tokenInput.type = 'password';
-									tokenInput.placeholder = '••••••••  ✓ ' + _('saved');
-								}
-							} else {
-								saveStatus.textContent = '✗ ' + (res && res.msg || 'error');
-								saveStatus.style.color = 'var(--tc-err)';
-							}
-						}).catch(function(e) {
-							saveStatus.textContent = '✗ ' + e.message;
-							saveStatus.style.color = 'var(--tc-err)';
-						});
-					}, 600);
-				};
-
-				// ── Status dot ──
-				var dot = E('span', {
-					'class': 'tg-status-dot ' + (cfg.bot_running ? 'tg-status-dot--on' : 'tg-status-dot--off'),
-					'title': cfg.bot_running ? _('Bot is running') : _('Bot is stopped')
-				});
-
-				// ── Enabled toggle ──
-				var tgEnabled = mkToggle('tm-tg-enabled', _('Enabled'), cfg.enabled, doSave);
-				section.appendChild(E('div', {'class':'tg-row'}, [tgEnabled, dot, saveStatus]));
-
-				// ── Token + Chat ID ──
-				var tokenInput = E('input', {
-					'type': 'password',
-					'class': 'tg-input tg-input--token',
-					'value': '',
-					'placeholder': cfg.bot_token_set ? '••••••••  ✓ ' + _('saved') : _('Paste bot token')
-				});
-				tokenInput.addEventListener('change', doSave);
-				var eyeBtn = E('span', {'class':'tg-eye','title':_('Show/hide token')}, '👁');
-				eyeBtn.addEventListener('click', function() {
-					tokenInput.type = tokenInput.type === 'password' ? 'text' : 'password';
-				});
-				var chatInput = E('input', {
-					'type': 'text',
-					'class': 'tg-input tg-input--chat',
-					'value': cfg.chat_id || '',
-					'placeholder': _('Chat ID')
-				});
-				chatInput.addEventListener('change', doSave);
-				var testResult = E('span', {'style':'font-size:11px;margin-left:4px'});
-				var testBtn = E('button', {'class':'tg-btn'}, _('Test'));
-				testBtn.addEventListener('click', function() {
-					testBtn.disabled = true;
-					testResult.textContent = _('Sending…');
-					testResult.style.color = 'var(--tc-muted)';
-					var tk = tokenInput.value || '***';
-					callTelegramTest(tk, chatInput.value, templateArea.value || '').then(function(res) {
-						testResult.textContent = (res && res.ok) ? '✓ ' + (res.msg || 'OK') : '✗ ' + (res && res.msg || 'error');
-						testResult.style.color = (res && res.ok) ? 'var(--tc-ok)' : 'var(--tc-err)';
-					}).catch(function(e) {
-						testResult.textContent = '✗ ' + e.message;
-						testResult.style.color = 'var(--tc-err)';
-					}).then(function() { testBtn.disabled = false; });
-				});
-				section.appendChild(E('div', {'class':'tg-row'}, [
-					E('span', {'class':'tg-label'}, _('Token:')), tokenInput, eyeBtn,
-					E('span', {'style':'width:12px'}),
-					E('span', {'class':'tg-label'}, _('Chat ID:')), chatInput,
-					testBtn, testResult
-				]));
-
-				// ── Mode segmented control ──
-				var controlMode = cfg.control_enabled !== false;
-				var controlSection = E('div', {});
-				var notifySection = E('div', {});
-				function setMode(ctrl) {
-					controlMode = ctrl;
-					segControl.className = 'tg-segmented__item' + (ctrl ? ' tg-segmented__item--active' : '');
-					segNotify.className = 'tg-segmented__item' + (!ctrl ? ' tg-segmented__item--active' : '');
-					controlSection.classList.toggle('tc-hidden', !ctrl);
-					doSave();
-				}
-
-				var segNotify = document.createElement('div');
-				segNotify.className = 'tg-segmented__item' + (!controlMode ? ' tg-segmented__item--active' : '');
-				segNotify.textContent = '🔔 ' + _('Notifications only');
-				segNotify.onclick = function() { setMode(false); };
-
-				var segControl = document.createElement('div');
-				segControl.className = 'tg-segmented__item' + (controlMode ? ' tg-segmented__item--active' : '');
-				segControl.textContent = '🎛 ' + _('Full control');
-				segControl.onclick = function() { setMode(true); };
-
-				var segmented = E('div', {'class':'tg-segmented'}, [segNotify, segControl]);
-
-				section.appendChild(E('div', {'class':'tg-row'}, [segmented]));
-
-				// ── Notifications ──
-				notifySection.appendChild(E('div', {'class':'tg-divider'}, _('Notifications')));
-				var notifyNew = mkToggle('tm-tg-new', _('New devices'), cfg.notify_new_device, doSave);
-				var notifyKnown = mkToggle('tm-tg-known', _('Known devices'), cfg.notify_known_device, doSave);
-				notifySection.appendChild(E('div', {'class':'tg-row'}, [notifyNew, notifyKnown]));
-
-				// ── Custom template ──
-				var templateArea = E('textarea', {
-					'class': 'tg-input tg-input--template',
-					'placeholder': '🆕 New device\\n{{ name }} ({{ ip }})\\nMAC: {{ mac }}\\nLink: {{ link }}'
-				}, cfg.notify_template || '');
-				templateArea.addEventListener('input', function() { renderPreview(); doSave(); });
-
-				var previewBubble = E('div', {'class':'tg-bubble'});
-				var defaultTpl = '🆕 <b>New device</b>\n{{ name }} ({{ ip }})\nMAC: <code>{{ mac }}</code>\nLink: {{ link }}';
-				var renderPreview = function() {
-					var tpl = templateArea.value || defaultTpl;
-					var txt = tpl
-						.replace(/\{\{\s*name\s*\}\}/g, 'MacBookPro')
-						.replace(/\{\{\s*ip\s*\}\}/g, '192.168.0.100')
-						.replace(/\{\{\s*mac\s*\}\}/g, 'aa:bb:cc:dd:ee:ff')
-						.replace(/\{\{\s*link\s*\}\}/g, '5G')
-						.replace(/\{\{\s*date\s*\}\}/g, new Date().toISOString().slice(0,10))
-						.replace(/\{\{\s*time\s*\}\}/g, new Date().toTimeString().slice(0,5))
-						.replace(/\{\{\s*datetime\s*\}\}/g, new Date().toISOString().slice(0,10) + ' ' + new Date().toTimeString().slice(0,5))
-						.replace(/\{\{\s*router\s*\}\}/g, 'OpenWrt')
-						.replace(/\{\{\s*ssid\s*\}\}/g, 'MyNetwork_5G')
-						.replace(/\{\{\s*signal\s*\}\}/g, '-52')
-						.replace(/\{\{\s*freq\s*\}\}/g, '5GHz')
-						.replace(/\{\{\s*iface\s*\}\}/g, 'wlan1')
-						.replace(/\{\{\s*clients\s*\}\}/g, '12')
-						.replace(/\{\{\s*uptime\s*\}\}/g, '3d 5h')
-						.replace(/\{\{\s*wan_ip\s*\}\}/g, '85.192.48.1')
-						.replace(/\{\{\s*load\s*\}\}/g, '0.42')
-						.replace(/\{\{\s*conns\s*\}\}/g, '47');
-					previewBubble.innerHTML = txt.replace(/\\n/g, '<br>').replace(/\n/g, '<br>');
-				};
-				renderPreview();
-
-				var varRef = E('div', {'style':'font-size:12px;line-height:1.7;color:currentColor'}, [
-					E('div', {'style':'font-weight:600;margin-bottom:4px'}, _('Variables')),
-					E('div', {}, [E('code', {}, '{{ name }}'), document.createTextNode(' — ' + _('device hostname'))]),
-					E('div', {}, [E('code', {}, '{{ ip }}'), document.createTextNode(' — ' + _('IP address'))]),
-					E('div', {}, [E('code', {}, '{{ mac }}'), document.createTextNode(' — ' + _('MAC address'))]),
-					E('div', {}, [E('code', {}, '{{ link }}'), document.createTextNode(' — ' + _('connection type (5G, LAN)'))]),
-					E('div', {}, [E('code', {}, '{{ date }}'), document.createTextNode(' — ' + _('date (2026-05-26)'))]),
-					E('div', {}, [E('code', {}, '{{ time }}'), document.createTextNode(' — ' + _('time (14:32)'))]),
-					E('div', {}, [E('code', {}, '{{ datetime }}'), document.createTextNode(' — ' + _('date + time'))]),
-					E('div', {}, [E('code', {}, '{{ router }}'), document.createTextNode(' — ' + _('router hostname'))]),
-					E('div', {}, [E('code', {}, '{{ ssid }}'), document.createTextNode(' — ' + _('WiFi SSID'))]),
-					E('div', {}, [E('code', {}, '{{ signal }}'), document.createTextNode(' — ' + _('WiFi signal (dBm)'))]),
-					E('div', {}, [E('code', {}, '{{ freq }}'), document.createTextNode(' — ' + _('WiFi band (2.4/5GHz)'))]),
-					E('div', {}, [E('code', {}, '{{ iface }}'), document.createTextNode(' — ' + _('network interface'))]),
-					E('div', {}, [E('code', {}, '{{ clients }}'), document.createTextNode(' — ' + _('total connected clients'))]),
-					E('div', {}, [E('code', {}, '{{ uptime }}'), document.createTextNode(' — ' + _('router uptime'))]),
-					E('div', {}, [E('code', {}, '{{ wan_ip }}'), document.createTextNode(' — ' + _('WAN IP'))]),
-					E('div', {}, [E('code', {}, '{{ load }}'), document.createTextNode(' — ' + _('CPU load (1 min)'))]),
-					E('div', {}, [E('code', {}, '{{ conns }}'), document.createTextNode(' — ' + _('device connections'))]),
-					E('div', {'style':'margin-top:6px;color:var(--tc-muted);font-size:11px'}, [
-						document.createTextNode(_('HTML:') + ' '),
-						E('code', {}, '<b>'), document.createTextNode(' '),
-						E('code', {}, '<i>'), document.createTextNode(' '),
-						E('code', {}, '<code>'), document.createTextNode(' '),
-						E('code', {}, '<a href="">'),
-						document.createTextNode('. \\n = ' + _('line break'))
-					])
-				]);
-
-				var templateToggle = E('span', {
-					'style': 'font-size:12px;cursor:pointer;color:var(--tc-muted);user-select:none'
-				}, '▸ ' + _('Customize message'));
-				var templateBody = E('div', {'class':'tc-hidden','style':'margin-top:6px'});
-				templateBody.appendChild(E('div', {'style':'display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap'}, [
-					E('div', {'style':'flex:1;min-width:200px'}, [templateArea]),
-					varRef
-				]));
-				templateBody.appendChild(E('div', {'style':'margin-top:8px'}, [
-					E('span', {'class':'tg-label','style':'display:block;margin-bottom:4px'}, _('Preview:')),
-					previewBubble
-				]));
-				templateToggle.addEventListener('click', function() {
-					var show = templateBody.classList.contains('tc-hidden');
-					templateBody.classList.toggle('tc-hidden');
-					templateToggle.textContent = (show ? '▾ ' : '▸ ') + _('Customize message');
-				});
-				notifySection.appendChild(E('div', {'style':'margin-top:8px'}, [templateToggle, templateBody]));
-
-				// ── Control section (conditionally visible) ──
-				controlSection.appendChild(E('div', {'class':'tg-divider'}, _('Control')));
-				var btnInet = mkToggle('tm-tg-inet', _('Block Internet'), cfg.btn_block_inet, function() { updateKbd(); doSave(); });
-				var btnWifi = mkToggle('tm-tg-wifi', _('Block WiFi'), cfg.btn_block_wifi, function() { updateKbd(); doSave(); });
-				var btnLimit = mkToggle('tm-tg-limit', _('Limiter'), cfg.btn_limiter, function() { updateKbd(); doSave(); });
-				var btnShape = mkToggle('tm-tg-shape', _('Shaper'), cfg.btn_shaper, function() { updateKbd(); doSave(); });
-				controlSection.appendChild(E('div', {'class':'tg-row'}, [btnInet, btnWifi, btnLimit, btnShape]));
-
-				// Dynamic keyboard preview
-				var kbdBubble = E('div', {'class':'tg-bubble tg-bubble--kbd'});
-				var updateKbd = function() {
-					while (kbdBubble.firstChild) kbdBubble.removeChild(kbdBubble.firstChild);
-					var inetEl = controlSection.querySelector('#tm-tg-inet');
-					var wifiEl = controlSection.querySelector('#tm-tg-wifi');
-					var limitEl = controlSection.querySelector('#tm-tg-limit');
-					var shapeEl = controlSection.querySelector('#tm-tg-shape');
-					var inetOn = inetEl ? inetEl.checked : cfg.btn_block_inet;
-					var wifiOn = wifiEl ? wifiEl.checked : cfg.btn_block_wifi;
-					var limitOn = limitEl ? limitEl.checked : cfg.btn_limiter;
-					var shapeOn = shapeEl ? shapeEl.checked : cfg.btn_shaper;
-					if (!inetOn && !wifiOn && !limitOn && !shapeOn) {
-						kbdBubble.appendChild(E('div', {'style':'font-size:11px;color:var(--tc-faint);padding:4px'}, _('No action buttons enabled')));
-						return;
-					}
-					var row1 = [];
-					if (inetOn) row1.push(E('span', {'class':'tg-kbd-btn'}, '⏸ Block Internet'));
-					if (wifiOn) row1.push(E('span', {'class':'tg-kbd-btn'}, '📵 Block WiFi'));
-					if (row1.length) kbdBubble.appendChild(E('div', {'class':'tg-kbd-row'}, row1));
-					if (limitOn) {
-						var limitBtns = [];
-						RATE_PRESETS.forEach(function(p) {
-							if (p.v === '0' || p.v === 'custom') return;
-							limitBtns.push(E('span', {'class':'tg-kbd-btn'}, p.l.replace(' Mbit/s', 'M').replace(/\s/g, '')));
-						});
-						for (var li = 0; li < limitBtns.length; li += 3) {
-							kbdBubble.appendChild(E('div', {'class':'tg-kbd-row'}, limitBtns.slice(li, li + 3)));
-						}
-					}
-					if (shapeOn) {
-						var shapeBtns = [];
-						RATE_PRESETS.forEach(function(p) {
-							if (p.v === '0' || p.v === 'custom') return;
-							shapeBtns.push(E('span', {'class':'tg-kbd-btn'}, '🔧 ' + p.l.replace(' Mbit/s', 'M').replace(/\s/g, '')));
-						});
-						for (var si = 0; si < shapeBtns.length; si += 3) {
-							kbdBubble.appendChild(E('div', {'class':'tg-kbd-row'}, shapeBtns.slice(si, si + 3)));
-						}
-					}
-					kbdBubble.appendChild(E('div', {'class':'tg-kbd-row'}, [
-						E('span', {'class':'tg-kbd-btn'}, '⬅️ Back')
-					]));
-				};
-				updateKbd();
-
-				controlSection.appendChild(E('div', {'style':'margin-top:8px'}, [
-					E('span', {'class':'tg-label','style':'display:block;margin-bottom:4px'}, _('Inline keyboard preview:')),
-					kbdBubble
-				]));
-
-				// Commands + flow explanation
-				controlSection.appendChild(E('div', {'style':'margin-top:10px'}, [
-					E('span', {'class':'tg-label','style':'display:block;margin-bottom:4px'}, _('Bot commands:')),
-					E('div', {'class':'tg-commands'}, [
-						E('div', {}, [E('code', {}, '/devices'), document.createTextNode(' — ' + _('device list → tap device → action buttons'))]),
-						E('div', {}, [E('code', {}, '/status'), document.createTextNode(' — ' + _('all active blocks, limits, and shapes'))]),
-						E('div', {}, [E('code', {}, '/help'), document.createTextNode(' — ' + _('command list and bot mode'))])
-					]),
-					E('div', {'style':'font-size:10px;color:var(--tc-faint);margin-top:4px'},
-						_('Flow: /devices → select device → inline keyboard with enabled actions above'))
-				]));
-
-				if (!controlMode) controlSection.classList.add('tc-hidden');
-				section.appendChild(controlSection);
-				section.appendChild(notifySection);
-				setupDone = true;
-			}).catch(function(e) {
-				statusSpan.textContent = '✗ ' + e.message;
-				statusSpan.style.color = 'var(--tc-err)';
-			});
-		}
-
-		// ── Assemble settings sections ─────────────────────────────────────
-		settingsBody.appendChild(tgSection.el);
+		// Telegram Bot moved to the Settings tab (#90).
 
 		var displaySection = mkCollapsible(_('Display'), E('div', {'class':'tc-settings-section-row'}, [
 			showStats, showConns, overviewCheck, extStatsCheck, rdnsCheck, activityCheck,
@@ -3972,257 +3918,13 @@ return view.extend({
 		settingsBody.appendChild(displaySection.el);
 
 		// ── Logging & Persistence section (lazy-loaded) ────────────────────
-		var loggingSection = mkCollapsible(_('Logging & Persistence'), null, false);
-		var loggingLoaded = false;
-		loggingSection.label.addEventListener('click', function() {
-			if (!loggingLoaded && !loggingSection.body.classList.contains('tc-hidden')) {
-				loggingLoaded = true;
-				loadLoggingUI(loggingSection.body);
-			}
-		});
-
-		function loadLoggingUI(container) {
-			var statusSpan = E('span', {'style':'font-size:12px;color:var(--tc-muted)'}, _('Loading…'));
-			container.appendChild(statusSpan);
-
-			callLoggingGet().then(function(cfg) {
-				while (container.firstChild) container.removeChild(container.firstChild);
-
-				var logStatus = E('span', {'class':'tg-save-status'});
-				var logTimer = null;
-				var doLogSave = function() {
-					if (logTimer) clearTimeout(logTimer);
-					logTimer = setTimeout(function() {
-						logStatus.textContent = _('Saving…');
-						logStatus.style.color = 'var(--tc-muted)';
-						callLoggingSet(
-							container.querySelector('#tm-log-enabled').checked,
-							null, null,
-							container.querySelector('#tm-log-syslog').checked,
-							container.querySelector('#tm-log-blocks').checked,
-							container.querySelector('#tm-log-ratelimits').checked,
-							container.querySelector('#tm-log-shapes').checked,
-							container.querySelector('#tm-log-telegram').checked,
-							container.querySelector('#tm-log-config').checked,
-							container.querySelector('#tm-persist-rules').checked
-						).then(function(res) {
-							logStatus.textContent = (res && res.ok) ? '✓' : '✗';
-							logStatus.style.color = (res && res.ok) ? 'var(--tc-ok)' : 'var(--tc-err)';
-						}).catch(function(e) {
-							logStatus.textContent = '✗';
-							logStatus.style.color = 'var(--tc-err)';
-						});
-					}, 400);
-				};
-
-				var logEnabled = mkToggle('tm-log-enabled', _('Logging'), cfg.enabled, doLogSave);
-				var logSyslog = mkToggle('tm-log-syslog', _('Syslog'), cfg.syslog, doLogSave);
-				var persistRules = mkToggle('tm-persist-rules', _('Persist rules'), cfg.persist_rules, doLogSave);
-
-				var logBlocks = mkToggle('tm-log-blocks', _('Blocks'), cfg.log_blocks, doLogSave);
-				var logRatelimits = mkToggle('tm-log-ratelimits', _('Ratelimits'), cfg.log_ratelimits, doLogSave);
-				var logShapes = mkToggle('tm-log-shapes', _('Shapes'), cfg.log_shapes, doLogSave);
-				var logTelegram = mkToggle('tm-log-telegram', _('Telegram'), cfg.log_telegram, doLogSave);
-				var logConfig = mkToggle('tm-log-config', _('Config'), cfg.log_config, doLogSave);
-
-				container.appendChild(E('div', {'class':'tc-log-row'}, [logEnabled, logSyslog, persistRules, logStatus]));
-				container.appendChild(E('div', {'style':'margin-top:6px'}, [
-					E('div', {'style':'font-size:11px;color:var(--tc-muted);margin-bottom:4px'}, _('Log categories')),
-					E('div', {'class':'tc-log-row'}, [logBlocks, logRatelimits, logShapes, logTelegram, logConfig])
-				]));
-			}).catch(function(e) {
-				statusSpan.textContent = '✗ ' + e.message;
-				statusSpan.style.color = 'var(--tc-err)';
-			});
-		}
-		settingsBody.appendChild(loggingSection.el);
+		// Logging & Persistence moved to the Settings tab (#90).
 
 		// ── New Device Defaults section (lazy-loaded) ──────────────────────
-		var newDevSection = mkCollapsible(_('New Device Defaults'), null, false);
-		var newDevLoaded = false;
-		newDevSection.label.addEventListener('click', function() {
-			if (!newDevLoaded && !newDevSection.body.classList.contains('tc-hidden')) {
-				newDevLoaded = true;
-				loadNewDeviceUI(newDevSection.body);
-			}
-		});
-
-		function loadNewDeviceUI(container) {
-			var statusSpan = E('span', {'style':'font-size:12px;color:var(--tc-muted)'}, _('Loading…'));
-			container.appendChild(statusSpan);
-
-			callNewDeviceGet().then(function(cfg) {
-				while (container.firstChild) container.removeChild(container.firstChild);
-
-				var saveStatus = E('span', {'class':'tg-save-status'});
-				var hint = E('div', {'style':'font-size:11px;color:var(--tc-muted);margin-top:6px'});
-				var modePick = null;
-				var saveTimer = null;
-
-				// The baseline is what stops the feature limiting the whole
-				// LAN, so its size is shown rather than left implicit: an
-				// operator can tell a populated ledger from an empty one.
-				function renderHint(c) {
-					var kbit = parseInt(rateInput.value, 10);
-					if (enabledToggle.querySelector('input').checked && (!kbit || kbit <= 0)) {
-						hint.textContent = _('Set a rate above 0 — with no rate this does nothing.');
-						hint.style.color = 'var(--tc-warn)';
-						return;
-					}
-					hint.style.color = 'var(--tc-muted)';
-					if (c && c.seeded) {
-						hint.textContent = _('Devices already known:') + ' ' + (c.seen_count || 0) +
-							' — ' + _('these are never limited by this setting.');
-					} else {
-						hint.textContent = _('No baseline recorded yet. It is taken from the current leases when you switch this on.');
-					}
-				}
-
-				var doSave = function() {
-					if (saveTimer) clearTimeout(saveTimer);
-					saveTimer = setTimeout(function() {
-						saveStatus.textContent = _('Saving…');
-						saveStatus.style.color = 'var(--tc-muted)';
-						var kbit = parseInt(rateInput.value, 10);
-						if (isNaN(kbit) || kbit < 0) kbit = 0;
-						callNewDeviceSet(
-							enabledToggle.querySelector('input').checked,
-							kbit,
-							modePick.getValue()
-						).then(function(res) {
-							saveStatus.textContent = (res && res.ok) ? '✓' : '✗';
-							saveStatus.style.color = (res && res.ok) ? 'var(--tc-ok)' : 'var(--tc-err)';
-							if (res && res.ok) {
-								callNewDeviceGet().then(renderHint).catch(function() {});
-							}
-						}).catch(function() {
-							saveStatus.textContent = '✗';
-							saveStatus.style.color = 'var(--tc-err)';
-						});
-					}, 400);
-				};
-
-				var enabledToggle = mkToggle('tm-nd-enabled', _('Limit new devices'), cfg.enabled, function() {
-					renderHint(cfg);
-					doSave();
-				});
-
-				var rateInput = E('input', {
-					'type': 'number',
-					'min': '0',
-					'class': 'tg-input tg-input--chat',
-					'value': cfg.limit_kbit || 0,
-					'placeholder': _('kbit/s')
-				});
-				rateInput.addEventListener('change', function() {
-					renderHint(cfg);
-					doSave();
-				});
-
-				modePick = mkChipPick([
-					{ v: 'limiter', l: _('Limiter') },
-					{ v: 'shaper', l: _('Shaper') }
-				], cfg.limit_mode || 'limiter', doSave);
-
-				container.appendChild(E('div', {'class':'tc-log-row'}, [
-					enabledToggle, mkLabel(_('Rate')), rateInput, mkLabel(_('kbit/s')),
-					modePick.el, saveStatus
-				]));
-				container.appendChild(hint);
-				container.appendChild(E('div', {'style':'font-size:11px;color:var(--tc-muted);margin-top:4px'},
-					_('Applied once, the first time a device appears on the network. A device that already has a limit is left alone.')));
-
-				renderHint(cfg);
-			}).catch(function(e) {
-				statusSpan.textContent = '✗ ' + e.message;
-				statusSpan.style.color = 'var(--tc-err)';
-			});
-		}
-		settingsBody.appendChild(newDevSection.el);
+		// New Device Defaults moved to the Settings tab (#90).
 
 		// ── Flow Offload section (lazy-loaded) ─────────────────────────────
-		var offloadSection = mkCollapsible(_('Flow Offload'), null, false);
-		var offloadLoaded = false;
-		offloadSection.label.addEventListener('click', function() {
-			if (!offloadLoaded && !offloadSection.body.classList.contains('tc-hidden')) {
-				offloadLoaded = true;
-				loadOffloadUI(offloadSection.body);
-			}
-		});
-
-		function loadOffloadUI(container) {
-			var statusSpan = E('span', {'style':'font-size:12px;color:var(--tc-muted)'}, _('Loading…'));
-			container.appendChild(statusSpan);
-
-			callConfigGet().then(function(cfg) {
-				while (container.firstChild) container.removeChild(container.firstChild);
-
-				var saveStatus = E('span', {'class':'tg-save-status'});
-				var saveTimer = null;
-				var swCb, hwCb;
-
-				function doSave() {
-					if (saveTimer) clearTimeout(saveTimer);
-					saveTimer = setTimeout(function() {
-						saveStatus.textContent = _('Applying…');
-						saveStatus.style.color = 'var(--tc-muted)';
-						callConfigSet(undefined, undefined, swCb.checked, hwCb.checked).then(function(res) {
-							saveStatus.textContent = (res && res.ok) ? '✓ ' + _('Applied — firewall reloading') : '✗';
-							saveStatus.style.color = (res && res.ok) ? 'var(--tc-ok)' : 'var(--tc-err)';
-						}).catch(function(e) {
-							saveStatus.textContent = '✗';
-							saveStatus.style.color = 'var(--tc-err)';
-						});
-					}, 400);
-				}
-
-				// Current mode badge
-				var modeLabels = {
-					'none':              ['⊘', _('No offload'),              'var(--tc-muted)'],
-					'software':          ['◑', _('Software offload'),        'var(--tc-speed)'],
-					// tctl_get_offload_mode splits software offload on the flowtable
-					// counter flag, so this value reaches the badge too. Without an
-					// entry the badge fell through to '?' and the raw mode string.
-					'software-counter':  ['◑', _('Software offload'),        'var(--tc-speed)'],
-					'hardware-counter':  ['●', _('Hardware offload'),        'var(--tc-warn)'],
-					'hardware':          ['●', _('Hardware offload'),        'var(--tc-warn)']
-				};
-				var ml = modeLabels[cfg.offload_mode] || ['?', cfg.offload_mode, 'var(--tc-muted)'];
-				var modeBadge = E('div', {'style':'margin-bottom:10px;font-size:12px'}, [
-					E('span', {'style':'color:'+ml[2]+';font-size:15px;margin-right:4px'}, ml[0]),
-					E('span', {'style':'color:var(--tc-muted)'}, _('Current mode: ')),
-					E('b', {}, ml[1])
-				]);
-
-				// SW toggle row
-				var swToggleEl = mkToggle('tc-offload-sw', _('Software flow offload'), cfg.sw, function() {
-					hwCb.disabled = !swCb.checked;
-					if (!swCb.checked) { hwCb.checked = false; }
-					doSave();
-				});
-				swCb = swToggleEl.querySelector('input');
-				var swDesc = E('div', {'class':'tc-offload-desc'},
-					_('Accelerates routing in the kernel via nftables flowtable. Speed monitoring and traffic shaping work normally.'));
-
-				// HW toggle row
-				var hwToggleEl = mkToggle('tc-offload-hw', _('Hardware flow offload'), cfg.hw, doSave);
-				hwCb = hwToggleEl.querySelector('input');
-				if (!cfg.sw) hwCb.disabled = true;
-				var hwDesc = E('div', {'class':'tc-offload-desc'},
-					_('Offloads routing to the hardware engine (PPE/NPU). Requires software offload. ' +
-					  '⚠ On many platforms (e.g. Mediatek Filogic) the driver does not report byte counters back to the kernel — real-time speed monitoring will show zero.'));
-
-				container.appendChild(modeBadge);
-				container.appendChild(E('div', {'class':'tc-offload-row'}, [swToggleEl, saveStatus]));
-				container.appendChild(swDesc);
-				container.appendChild(E('div', {'class':'tc-offload-row tc-offload-row--hw'}, [hwToggleEl]));
-				container.appendChild(hwDesc);
-			}).catch(function(e) {
-				statusSpan.textContent = '✗ ' + (e.message || e);
-				statusSpan.style.color = 'var(--tc-err)';
-			});
-		}
-		settingsBody.appendChild(offloadSection.el);
+		// Flow Offload moved to the Settings tab (#90).
 
 		var connFiltersRow = E('div', {'class':'tc-conn-filters-row'}, [
 			E('span', {'data-tip':_('Filter connections by protocol')}, [mkLabel(_('Proto')+':'), protoPick.el]),
@@ -4254,7 +3956,41 @@ return view.extend({
 		}
 		updateTableSectionMode();
 
-		var settingsPanel = E('div', {'class':'tc-settings-panel'}, [settingsToggle, settingsBody]);
+		// One-time pointer at the Settings tab, suggested by @the-e3n in #90:
+		// most of what used to be in this panel now lives there, and somebody
+		// who knew where to find it before should not have to go looking.
+		// Dismissal is remembered in localStorage — nothing on the router, and
+		// it never asks twice.
+		var settingsHint = null;
+		try {
+			if (localStorage.getItem('tc-settings-hint-seen') !== '1') {
+				var hintClose = E('span', {
+					'style': 'cursor:pointer;margin-left:auto;padding:0 4px;opacity:.6',
+					'title': _('Dismiss')
+				}, '×');
+				settingsHint = E('div', {
+					'class': 'tc-settings-hint',
+					'style': 'display:flex;align-items:center;gap:6px;margin:6px 0;padding:6px 8px;' +
+						'border-left:3px solid var(--tc-speed);font-size:12px'
+				}, [
+					E('span', {}, 'ℹ'),
+					E('span', {}, _('Telegram, logging, new-device defaults and flow offload moved to the Settings tab.')),
+					hintClose
+				]);
+				hintClose.addEventListener('click', function() {
+					settingsHint.parentNode.removeChild(settingsHint);
+					try { localStorage.setItem('tc-settings-hint-seen', '1'); } catch (e) { /* private mode */ }
+				});
+			}
+		} catch (e) {
+			// localStorage can throw in private browsing. A missing hint is
+			// preferable to a broken page.
+			settingsHint = null;
+		}
+
+		var settingsPanel = E('div', {'class':'tc-settings-panel'},
+			(settingsHint ? [settingsHint, settingsToggle, settingsBody]
+			              : [settingsToggle, settingsBody]));
 
 		function loadActivityPanel(container) {
 			container.className = 'tc-activity-panel';
@@ -4299,7 +4035,7 @@ return view.extend({
 		callVersion().then(function(res) {
 			var el = document.getElementById('tc-version-footer');
 			if (el && res && res.version) {
-				el.textContent = 'trafficctl v' + res.version + ' (' + TRAFFICCTL_BUILD + ')';
+				el.textContent = 'trafficctl v' + res.version;
 			}
 		});
 
@@ -4320,9 +4056,9 @@ return view.extend({
 
 			var sep = E('span', {'style': 'opacity:0.35;margin:0 6px'}, '|');
 			var docLinks = para([
-				link(openwrtUrl, 'OpenWrt: Flow offloading ↗'), sep.cloneNode(true),
-				link(kernelUrl,  'Linux kernel: nf_flowtable ↗'), sep.cloneNode(true),
-				link(nftUrl,     'nftables: Flowtables ↗')
+				link(openwrtUrl, _('OpenWrt: Flow offloading ↗')), sep.cloneNode(true),
+				link(kernelUrl,  _('Linux kernel: nf_flowtable ↗')), sep.cloneNode(true),
+				link(nftUrl,     _('nftables: Flowtables ↗'))
 			]);
 
 			if (mode === 'hardware-counter') {
@@ -4331,15 +4067,15 @@ return view.extend({
 				icon   = '⚠️';
 				body   = E('div', {}, [
 					para(bold(_('Hardware flow offloading active — real-time speed monitoring unavailable.'))),
-					para([_('The flowtable '),
+					para([_('The flowtable') + ' ',
 						E('code', {}, 'counter'),
-						_(' flag should sync hardware byte counts back to conntrack, but on many ' +
+						' ' + _('flag should sync hardware byte counts back to conntrack, but on many ' +
 						  'platforms (e.g. Mediatek Filogic) the driver does not implement the stats ' +
 						  'callback, so conntrack counters remain frozen for active flows.')]),
 					para(bold(_('To restore speed monitoring:'))),
 					E('ul', {'class': 'tc-offload-ul'}, [
 						E('li', {}, [
-							_('Disable hardware offload (keeps software offload): '),
+							_('Disable hardware offload (keeps software offload):') + ' ',
 							E('code', {}, 'uci set firewall.@defaults[0].flow_offloading_hw=0 && uci commit firewall && fw4 reload'),
 						]),
 						E('li', {}, _('Or disable all flow offload in LuCI → Network → Firewall → General Settings.')),
@@ -4361,18 +4097,41 @@ return view.extend({
 						E('li', {}, _('Traffic shaping (tc/HTB) — bypassed for offloaded flows')),
 						E('li', {}, _('Rate limiting — applies only to new connections')),
 					]),
-					para([_('WiFi blocking and internet blocking of new connections still work. '),
+					para([_('WiFi blocking and internet blocking of new connections still work.') + ' ',
 						_('Shaped devices are usually not offloaded (kernel detects the HTB qdisc).')]),
 					para(bold(_('How to get full functionality without disabling offload:'))),
-					para([_('The flowtable '),
+					para([_('The flowtable') + ' ',
 						E('code', {}, 'counter'),
-						_(' flag (Linux 5.7+, set automatically by fw4/nftables) periodically syncs ' +
+						' ' + _('flag (Linux 5.7+) periodically syncs ' +
 						  'hardware byte counts back to conntrack — trafficctl detects this and all features work normally.')]),
-					para(_('If your current firmware uses fw3 (iptables) or ships a kernel older than 5.7, ' +
-						  'a router with modern OpenWrt and fw4 support will have this working out of the box.')),
+					para(_('firewall4 on OpenWrt 22.03 does not set this flag; from 23.05 on it does, ' +
+						  'so upgrading the firmware restores full functionality.')),
 					docLinks,
 				]);
-			} else {
+			} else if (mode === 'software-counter') {
+				// Split out from plain 'software' (#77). Both end up with
+				// accurate graphs, which is why this was cosmetic rather than
+				// misleading — but it is a different mechanism, and the
+				// counter flag is exactly the detail someone opens this banner
+				// to understand: with the flag set, the flowtable syncs
+				// offloaded byte counts back to conntrack, which is why the
+				// numbers are accurate here and frozen in plain 'software'.
+				bg     = 'rgba(243,156,18,0.10)';
+				border = '#f39c12';
+				icon   = 'ℹ️';
+				body   = E('div', {}, [
+					para(bold(_('Software flow offloading is active, with counter sync.'))),
+					para(_('The kernel fast-paths established connections through a flowtable for ' +
+						  'higher throughput.')),
+					para([_('The flowtable carries the') + ' ',
+						E('code', {}, 'counter'),
+						' ' + _('flag (Linux 5.7+, set automatically by fw4), so offloaded byte counts are ' +
+						  'synced back to conntrack. Speed and totals come from conntrack as usual and ' +
+						  'are accurate.')]),
+					para(_('Traffic shaping and blocking are not affected.')),
+					docLinks,
+				]);
+			} else if (mode === 'software') {
 				bg     = 'rgba(243,156,18,0.10)';
 				border = '#f39c12';
 				icon   = 'ℹ️';
@@ -4380,9 +4139,34 @@ return view.extend({
 					para(bold(_('Software flow offloading is active.'))),
 					para(_('The kernel fast-paths established connections through a flowtable, ' +
 						  'bypassing conntrack byte updates for higher throughput.')),
-					para(_('Speed is measured via nftables counters installed at a higher priority ' +
-						  '(before the flowtable), so graphs are accurate.')),
+					para([_('The flowtable has no') + ' ',
+						E('code', {}, 'counter'),
+						' ' + _('flag (firewall4 on OpenWrt 22.03 does not set one), so offloaded connections ' +
+						  'are not counted at all: per-device speeds and totals are not shown.')]),
+					para(bold(_('To restore speed monitoring:'))),
+					E('ul', {'class': 'tc-offload-ul'}, [
+						E('li', {}, _('Disable flow offload in LuCI → Network → Firewall → General Settings.')),
+						E('li', {}, _('Or upgrade to OpenWrt 23.05 or later, whose firewall4 sets the flag.')),
+					]),
 					para(_('Traffic shaping and blocking are not affected.')),
+					docLinks,
+				]);
+			} else {
+				// A mode tctl_get_offload_mode learned and this panel has not.
+				// Deliberately vague rather than inheriting whichever branch
+				// happened to be last: #77 was exactly that, software-counter
+				// falling into the plain-software text and describing a
+				// mechanism the router was not using. test_offload_ui.sh fails
+				// when a backend mode has no branch here, so reaching this is
+				// a bug rather than a state to word carefully for.
+				bg     = 'rgba(243,156,18,0.10)';
+				border = '#f39c12';
+				icon   = 'ℹ️';
+				body   = E('div', {}, [
+					para(bold(_('Flow offloading is active.'))),
+					para(_('This build of trafficctl does not have a description for the mode the ' +
+						  'router reported, so how it affects monitoring is not stated here rather ' +
+						  'than guessed at.')),
 					docLinks,
 				]);
 			}
@@ -4492,7 +4276,7 @@ return view.extend({
 				cutPanel.appendChild(E('div', {'class': 'tc-cut__row'}, [
 					E('span', {'class': 'tc-cut__icon'}, '⊘'),
 					E('span', {'class': 'tc-c-muted'},
-						_('Global internet cut needs nftables (fw4). This router is running iptables.'))
+						_('Global internet cut needs nftables (fw4), and nft cannot list its tables on this router.'))
 				]));
 				return;
 			}
@@ -4637,7 +4421,7 @@ return view.extend({
 				offloadBanner,
 				cutPanel,
 				E('div', {'style':'margin-bottom:10px'}, [
-						E('div', {'style':'display:flex;align-items:center;gap:10px;flex-wrap:wrap'}, [searchSelect.el, actionRow]),
+						E('div', {'style':'display:flex;align-items:center;gap:10px;flex-wrap:wrap'}, [searchSelect.el, actionRow, pollSpinner]),
 						quickBar
 					]),
 				statusDiv,
@@ -4651,7 +4435,7 @@ return view.extend({
 				activityDiv
 			]),
 			E('div', {'id':'tc-version-footer','class':'tc-version-footer'},
-				'trafficctl (' + TRAFFICCTL_BUILD + ')')
+				'trafficctl')
 		]);
 	},
 
@@ -4675,3 +4459,5 @@ return view.extend({
 		this._ifMeta = [];
 	}
 });
+
+

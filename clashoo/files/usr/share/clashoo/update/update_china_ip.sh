@@ -9,10 +9,15 @@ TARGET_V6="${NFT_DIR}/geoip6_cn.nft"
 FW4_SCRIPT="${FW4_SCRIPT:-/usr/share/clashoo/net/fw4.sh}"
 PROC_ROOT="${PROC_ROOT:-/proc}"
 SINGBOX_BIN_DIR="${SINGBOX_BIN_DIR:-/usr/share/clashoo/bin}"
-TMP_V4="/tmp/china_ip.txt.$$"
-TMP_V6="/tmp/china_ipv6.txt.$$"
-OUT_V4="/tmp/geoip_cn.nft.$$"
-OUT_V6="/tmp/geoip6_cn.nft.$$"
+TMP_ROOT="$(mktemp -d /tmp/clashoo_china_ip.XXXXXX)"
+TMP_V4="$TMP_ROOT/china_ip.txt"
+TMP_V6="$TMP_ROOT/china_ipv6.txt"
+OUT_V4="$TMP_ROOT/geoip_cn.nft"
+OUT_V6="$TMP_ROOT/geoip6_cn.nft"
+# 失败现场放到固定路径：TMP_ROOT 会被 trap 清掉，事后才能回溯。
+KEEP_FAILED="${KEEP_FAILED:-/tmp/clashoo_china_ip_failed.txt}"
+render_failure=""
+render_detail=""
 
 log() {
 	printf '  %s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_FILE"
@@ -30,14 +35,14 @@ download_with_fallback() {
 	local output="$2"
 	local ip
 
-	if curl -fsSL "$url" -o "$output"; then
+	if curl -fsSL --connect-timeout 10 --max-time 120 "$url" -o "$output"; then
 		return 0
 	fi
 
 	case "$url" in
 		https://ispip.clang.cn/*)
 			for ip in 182.247.248.127 103.220.64.183; do
-				if curl -fsSL --resolve "ispip.clang.cn:443:${ip}" "$url" -o "$output"; then
+				if curl -fsSL --connect-timeout 10 --max-time 120 --resolve "ispip.clang.cn:443:${ip}" "$url" -o "$output"; then
 					log "DNS 异常，已使用 --resolve(${ip}) 回源下载"
 					return 0
 				fi
@@ -49,7 +54,7 @@ download_with_fallback() {
 }
 
 cleanup() {
-	rm -f "$TMP_V4" "$TMP_V6" "$OUT_V4" "$OUT_V6"
+	rm -rf "$TMP_ROOT"
 }
 
 trap cleanup EXIT INT TERM
@@ -59,8 +64,29 @@ render_nft_set() {
 	local output_file="$2"
 	local set_name="$3"
 	local set_type="$4"
+	local awk_log="$output_file.awk-error"
+	local nft_log="$output_file.nft-error"
+
+	render_failure=""
+	render_detail=""
 
 	awk -v set_name="$set_name" -v set_type="$set_type" '
+	function valid_cidr(value, parts, octets, i, prefix) {
+		if (split(value, parts, "/") != 2 || parts[2] !~ /^[0-9]+$/ || parts[2] ~ /^0[0-9]/)
+			return 0
+		prefix = parts[2] + 0
+		if (set_type == "ipv4_addr") {
+			if (prefix > 32 || split(parts[1], octets, ".") != 4)
+				return 0
+			# nft 不认前导零（010.1.2.0/24），不在这里拦就只能等 nft 报错，看不出是哪一行
+			for (i = 1; i <= 4; i++)
+				if (octets[i] !~ /^[0-9]+$/ || octets[i] ~ /^0[0-9]/ || length(octets[i]) > 3 || octets[i] + 0 > 255)
+					return 0
+			return 1
+		}
+		return set_type == "ipv6_addr" && prefix <= 128 &&
+			parts[1] ~ /^[0-9A-Fa-f:]+$/ && index(parts[1], ":") > 0
+	}
 	BEGIN {
 		print "set " set_name " {"
 		print "\ttype " set_type ";"
@@ -73,6 +99,12 @@ render_nft_set() {
 		gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
 		if ($0 == "")
 			next
+		if (!valid_cidr($0)) {
+			if (!invalid)
+				printf "invalid CIDR at line %d\n", NR > "/dev/stderr"
+			invalid = 1
+			next
+		}
 		if (!first)
 			print ","
 		printf "\t\t%s", $0
@@ -83,8 +115,38 @@ render_nft_set() {
 			print ""
 		print "\t}"
 		print "}"
+		if (invalid || first)
+			exit 1
 	}
-	' "$source_file" > "$output_file"
+	' "$source_file" > "$output_file" 2>"$awk_log" || {
+		render_failure="格式校验失败"
+		render_detail=$(head -n 1 "$awk_log" 2>/dev/null)
+		return 1
+	}
+	# nft catches malformed IPv6 forms and invalid network prefixes before replacement.
+	if { printf 'table inet clashoo_validate {\n'; cat "$output_file"; printf '\n}\n'; } |
+		nft -c -f - >/dev/null 2>"$nft_log"; then
+		return 0
+	fi
+	render_failure="nft 校验失败"
+	render_detail=$(head -n 1 "$nft_log" 2>/dev/null)
+	return 1
+}
+
+# 失败时保留现场：报错内容加下载到的原始文件，事后才能定位到行。
+report_render_failure() {
+	local label="$1"
+	local source_file="$2"
+	local lines
+	lines=$(grep -c '[^[:space:]]' "$source_file" 2>/dev/null || true)
+	[ -n "$render_detail" ] || render_detail="报错为空"
+	if cp -f "$source_file" "$KEEP_FAILED" 2>/dev/null; then
+		chmod 644 "$KEEP_FAILED" >/dev/null 2>&1 || true
+		log "${label}校验失败（${render_failure:-未知}），条目 ${lines:-?}，$(nft --version 2>/dev/null | head -n 1)，保留原文件；原始文件已存到 $KEEP_FAILED"
+	else
+		log "${label}校验失败（${render_failure:-未知}），条目 ${lines:-?}，$(nft --version 2>/dev/null | head -n 1)，保留原文件"
+	fi
+	log "${label}报错：$render_detail"
 }
 
 url4="$(uci -q get clashoo.config.china_ip_url 2>/dev/null || true)"
@@ -107,7 +169,10 @@ download_with_fallback "$url4" "$TMP_V4"
 }
 changed=0
 
-render_nft_set "$TMP_V4" "$OUT_V4" clashoo_china ipv4_addr
+if ! render_nft_set "$TMP_V4" "$OUT_V4" clashoo_china ipv4_addr; then
+	report_render_failure '大陆 IPv4 白名单' "$TMP_V4"
+	exit 1
+fi
 if cmp -s "$OUT_V4" "$TARGET_V4"; then
 	log '大陆 IPv4 白名单内容无变化'
 else
@@ -119,7 +184,10 @@ fi
 
 if download_with_fallback "$url6" "$TMP_V6"; then
 	if [ -s "$TMP_V6" ]; then
-		render_nft_set "$TMP_V6" "$OUT_V6" clashoo_china6 ipv6_addr
+		if ! render_nft_set "$TMP_V6" "$OUT_V6" clashoo_china6 ipv6_addr; then
+			report_render_failure '大陆 IPv6 白名单' "$TMP_V6"
+			exit 1
+		fi
 		if cmp -s "$OUT_V6" "$TARGET_V6"; then
 			log '大陆 IPv6 白名单内容无变化'
 		else

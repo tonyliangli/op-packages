@@ -11,6 +11,21 @@
 #
 # Entry point (rpcd plugin). Sourced helpers inherit these options.
 set -eu
+
+# Older package builds retain the shell status reader.
+LEGACY_POLL_SERIES=
+if [ "${1:-}" = call ] && [ "${2:-}" = logging_status ] &&
+	[ -z "$LEGACY_POLL_SERIES" ] && command -v ucode >/dev/null 2>&1; then
+	# Keep the status reader in rpcd's direct worker process.
+	case "$0" in
+		*/*) status_dir="${0%/*}/.." ;;
+		*) status_dir=.. ;;
+	esac
+	# Bound allocation even if a root-managed UCI file grows during loading.
+	# shellcheck disable=SC3045 # OpenWrt BusyBox ash supports RLIMIT_AS.
+	ulimit -v 32768 || exit 1
+	LC_ALL=C exec ucode -S "$status_dir/fwlive-logging-status-worker.uc"
+fi
 # shellcheck disable=SC3040
 (set -o pipefail) 2>/dev/null && set -o pipefail
 
@@ -38,13 +53,14 @@ POLL_LINES_MAX=2000
 # shellcheck disable=SC1090,SC1091
 . "$ADAPTIVE_SH"
 
-slug_key() {
-	printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | tr ' _' '--'
-}
-
 # Cap rules JSON size so a huge ruleset cannot unbound an rpcd reply.
 RULES_MAP_MAX_KEYS=512
 RULES_MAP_MAX_BYTES=65536
+# Reserve the longest envelope (unknown backend, false, mktemp_failed)
+# including all three objects, commas and the closing brace. Map contents
+# are counted separately after JSON escaping.
+RULES_MAP_ENVELOPE='{"backend":"unknown","rules":{},"targets":{},"target_folds":{},"truncated":false,"error":"mktemp_failed"}'
+RULES_MAP_MAX_PAYLOAD_BYTES=$(( RULES_MAP_MAX_BYTES - ${#RULES_MAP_ENVELOPE} ))
 # First-wins dups never increment _map_keys, so they would otherwise walk
 # the whole dump. Bound prepared prefix records independently.
 RULES_MAP_MAX_LINES=512
@@ -58,6 +74,44 @@ json_object_append() {
 	OUT="${OUT}\"$1\":\"$2\""
 }
 
+# UCI target tokens use only the space left after all rule labels.
+# Keys/values have passed is_uci_style_name, so their JSON form is unchanged.
+targets_add() {
+	esc_key="$1"
+	esc_val="$2"
+	[ -n "$esc_key" ] && [ -n "$esc_val" ] || return 0
+	# A comma anchors the beginning of a complete serialized member.
+	case ",$TARGETS_OUT" in
+		*",\"$esc_key\":"*) return 0 ;;
+	esac
+	_pair_len=$(( ${#esc_key} + ${#esc_val} + 5 ))
+	_next_len=$(( ${#OUT} + ${#TARGETS_OUT} + ${#FOLDS_OUT} + _pair_len ))
+	[ -n "$TARGETS_OUT" ] && _next_len=$((_next_len + 1))
+	if [ "$_next_len" -gt "$RULES_MAP_MAX_PAYLOAD_BYTES" ]; then
+		_targets_overflow=1
+		return 0
+	fi
+	if [ -n "$TARGETS_OUT" ]; then
+		TARGETS_OUT="${TARGETS_OUT},"
+	fi
+	TARGETS_OUT="${TARGETS_OUT}\"$esc_key\":\"$esc_val\""
+}
+
+# Positive evidence for case-fold fallback. A missing entry is never inferred
+# from an exact target key, which may belong to a different folded rule.
+folds_add() {
+	_fold_key="$1"
+	case ",$FOLDS_OUT" in
+		*",\"$_fold_key\":"*) return 0 ;;
+	esac
+	_pair_len=$(( ${#_fold_key} + 7 ))
+	_next_len=$(( ${#OUT} + ${#TARGETS_OUT} + ${#FOLDS_OUT} + _pair_len ))
+	[ -n "$FOLDS_OUT" ] && _next_len=$((_next_len + 1))
+	[ "$_next_len" -le "$RULES_MAP_MAX_PAYLOAD_BYTES" ] || return 0
+	[ -n "$FOLDS_OUT" ] && FOLDS_OUT="${FOLDS_OUT},"
+	FOLDS_OUT="${FOLDS_OUT}\"$_fold_key\":true"
+}
+
 map_add() {
 	key="$1"
 	val="$2"
@@ -68,8 +122,8 @@ map_add() {
 	case "$key" in
 		*[\"\\*?[]*) ;;
 		*)
-			case "$OUT" in
-				*"\"$key\":"*) return 0 ;;
+			case ",$OUT" in
+				*",\"$key\":"*) return 0 ;;
 			esac
 			;;
 	esac
@@ -79,19 +133,20 @@ map_add() {
 }
 
 # Prepared nft records contain JSON string content with no raw tab/newline.
+# The leading comma anchors a full JSON member, not a quoted key suffix.
 # Keep one global first-wins map and identical key/byte caps for both sources.
 map_add_escaped() {
 	esc_key="$1"
 	esc_val="$2"
 	[ -n "$esc_key" ] && [ -n "$esc_val" ] || return 0
-	case "$OUT" in
-		*"\"$esc_key\":"*) return 0 ;;
+	case ",$OUT" in
+		*",\"$esc_key\":"*) return 0 ;;
 	esac
 	_pair_len=$(( ${#esc_key} + ${#esc_val} + 5 ))
 	_next_len=$(( ${#OUT} + _pair_len ))
 	[ -n "$OUT" ] && _next_len=$((_next_len + 1))
 	if [ "${_map_keys:-0}" -ge "$RULES_MAP_MAX_KEYS" ] || \
-		[ "$_next_len" -gt "$RULES_MAP_MAX_BYTES" ]; then
+		[ "$_next_len" -gt "$RULES_MAP_MAX_PAYLOAD_BYTES" ]; then
 		_map_overflow=1
 		return 0
 	fi
@@ -102,39 +157,109 @@ map_add_escaped() {
 uci_rule_names() {
 	# uci missing / empty firewall config is "no names", not fatal.
 	# Read the captured show output once; never fork one uci get per section.
+	# Emit name<TAB>slug<TAB>target (target may be empty). Buffer per section
+	# so name-then-target and target-then-name both pair.
 	_firewall_show=$(uci -q show firewall 2>/dev/null || true)
 	printf '%s\n' "$_firewall_show" |
 		awk -v max="$RULES_MAP_MAX_LINES" '
-			function emit(value, quote) {
+			function slug_uci(s,    out, i, c) {
+				out = ""
+				for (i = 1; i <= length(s); i++) {
+					c = substr(s, i, 1)
+					out = out ((c == "_") ? "-" : tolower(c))
+				}
+				return out
+			}
+			function strip_quotes(value, quote) {
 				quote = sprintf("%c", 39)
 				if (substr(value, 1, 1) == quote && substr(value, length(value), 1) == quote)
 					value = substr(value, 2, length(value) - 2)
+				return value
+			}
+			function emit_buffered(    out_name, out_target) {
+				out_name = buf_name
+				out_target = buf_target
+				buf_name = ""
+				buf_target = ""
+				if (truncated) return
+				if (out_name == "") return
+				if (buf_kind == "named" && buf_is_rule != 1) return
 				if (count >= max) {
 					truncated = 1
 					exit 42
 				}
-				print value
+				print out_name "\t" slug_uci(out_name) "\t" out_target
 				count++
+			}
+			function new_section(id, kind, is_rule) {
+				emit_buffered()
+				buf_id = id
+				buf_kind = kind
+				buf_is_rule = 0
+				if (is_rule) buf_is_rule = 1
 			}
 			{
 				equal = index($0, "=")
 				if (!equal) next
 				key = substr($0, 1, equal - 1)
 				value = substr($0, equal + 1)
+				if (key ~ /^firewall\.@rule\[[0-9][0-9]*\]$/) {
+					if (buf_id != key || buf_kind != "anon")
+						new_section(key, "anon", 1)
+					else
+						buf_is_rule = 1
+					next
+				}
 				if (key ~ /^firewall\.@rule\[[0-9][0-9]*\]\.name$/) {
-					emit(value)
+					sid = key
+					sub(/\.name$/, "", sid)
+					if (buf_id != sid || buf_kind != "anon")
+						new_section(sid, "anon", 1)
+					buf_name = strip_quotes(value)
+					next
+				}
+				if (key ~ /^firewall\.@rule\[[0-9][0-9]*\]\.target$/) {
+					sid = key
+					sub(/\.target$/, "", sid)
+					if (buf_id != sid || buf_kind != "anon")
+						new_section(sid, "anon", 1)
+					buf_target = strip_quotes(value)
 					next
 				}
 				if (key ~ /^firewall\.[A-Za-z0-9_-]+$/) {
 					section = key
 					sub(/^firewall\./, "", section)
-					current_rule = (value == "rule")
+					if (buf_id == section && buf_kind == "named") {
+						buf_is_rule = 0
+						if (value == "rule") buf_is_rule = 1
+					} else {
+						new_section(section, "named", (value == "rule"))
+					}
 					next
 				}
-				if (current_rule && key == "firewall." section ".name")
-					emit(value)
+				if (key ~ /^firewall\.[A-Za-z0-9_-]+\.name$/) {
+					section = key
+					sub(/^firewall\./, "", section)
+					sub(/\.name$/, "", section)
+					if (buf_id != section || buf_kind != "named")
+						new_section(section, "named", 0)
+					buf_name = strip_quotes(value)
+					next
+				}
+				if (key ~ /^firewall\.[A-Za-z0-9_-]+\.target$/) {
+					section = key
+					sub(/^firewall\./, "", section)
+					sub(/\.target$/, "", section)
+					if (buf_id != section || buf_kind != "named")
+						new_section(section, "named", 0)
+					buf_target = strip_quotes(value)
+					next
+				}
 			}
-			END { if (truncated) exit 42 }
+			END {
+				if (truncated) exit 42
+				emit_buffered()
+			}
 		'
 }
 
@@ -166,6 +291,7 @@ map_uci_rule_names() {
 	# are skipped; one shared line cap also bounds duplicate UCI names that
 	# do not trip the output key/byte caps.
 	# Keep the loop in this shell so map_add mutations reach OUT.
+	# TSV is name<TAB>slug<TAB>target; target may be empty.
 	if _uci_names="$(uci_rule_names)"; then
 		_uci_names_truncated=''
 	else
@@ -179,15 +305,28 @@ map_uci_rule_names() {
 			_uci_names_truncated=''
 		fi
 	fi
-	while IFS= read -r name || [ -n "$name" ]; do
+	_tab=$(printf '\t')
+	# Exact UCI names own their keys before any folded alias is considered.
+	while IFS= read -r line || [ -n "$line" ]; do
 		[ -n "$_map_overflow" ] && break
+		[ -n "$line" ] || continue
+		name="${line%%${_tab}*}"
 		[ -n "$name" ] || continue
 		is_uci_style_name "$name" || continue
-		map_add "$name" "$name"
+		map_add_escaped "$name" "$name"
+	done <<EOF
+$_uci_names
+EOF
+	while IFS= read -r line || [ -n "$line" ]; do
 		[ -n "$_map_overflow" ] && break
-		slug=$(slug_key "$name")
-		if [ "$slug" != "$name" ]; then
-			map_add "$slug" "$name"
+		[ -n "$line" ] || continue
+		name="${line%%${_tab}*}"
+		slug="${line#*"$_tab"}"
+		slug="${slug%%${_tab}*}"
+		[ -n "$name" ] || continue
+		is_uci_style_name "$name" || continue
+		if [ -n "$slug" ] && [ "$slug" != "$name" ]; then
+			map_add_escaped "$slug" "$name"
 		fi
 	done <<EOF
 $_uci_names
@@ -195,6 +334,93 @@ EOF
 	if [ -n "$_uci_names_truncated" ]; then
 		_map_overflow=1
 	fi
+}
+
+# Reuse captured UCI records after nft enrichment, so target byte overflow
+# cannot consume rule-label space or interrupt the labeled/unlabeled passes.
+map_uci_rule_targets() {
+	_targets_overflow=''
+	# A truncated name walk cannot prove that a later rule has the same name.
+	[ -z "$_uci_names_truncated" ] || return 0
+	# Aggregate once in first-seen order. An empty, invalid, or differing
+	# target from any rule with the same exact name makes that name ambiguous.
+	if _target_names=$(printf '%s\n' "$_uci_names" | awk '
+		{
+			first = index($0, "\t")
+			if (!first) next
+			name = substr($0, 1, first - 1)
+			rest = substr($0, first + 1)
+			second = index(rest, "\t")
+			if (!second || name !~ /^[A-Za-z0-9_-]+$/) next
+			slug = substr(rest, 1, second - 1)
+			target = substr(rest, second + 1)
+			expected = tolower(name)
+			gsub(/_/, "-", expected)
+			if (slug != expected) next
+			valid = target ~ /^[A-Za-z0-9_-]+$/
+			if (!(name in seen)) {
+				seen[name] = 1
+				order[++count] = name
+				values[name] = target
+				slugs[name] = slug
+				invalid[name] = !valid
+			} else if (!valid || values[name] != target) {
+				invalid[name] = 1
+			}
+		}
+		END {
+			# Any ambiguous exact name makes its folded group unsuitable
+			# for fallback, regardless of which name won the label alias.
+			for (i = 1; i <= count; i++) {
+				name = order[i]
+				if (invalid[name]) ambiguous_slug[slugs[name]] = 1
+				else if (slugs[name] in fold_target && fold_target[slugs[name]] != values[name])
+					ambiguous_slug[slugs[name]] = 1
+				else fold_target[slugs[name]] = values[name]
+			}
+			for (i = 1; i <= count; i++) {
+				name = order[i]
+				if (invalid[name]) continue
+				alias = slugs[name]
+				if (alias in ambiguous_slug) alias = ""
+				print name "\t" alias "\t" values[name]
+			}
+		}
+	'); then
+		:
+	else
+		return 0
+	fi
+	while IFS= read -r line || [ -n "$line" ]; do
+		[ -n "$_targets_overflow" ] && break
+		name="${line%%${_tab}*}"
+		rest="${line#*"$_tab"}"
+		slug="${rest%%${_tab}*}"
+		target="${rest#*"$_tab"}"
+		is_uci_style_name "$name" && is_uci_style_name "$target" || continue
+		# Match the complete label member, including both JSON delimiters.
+		case ",$OUT," in
+			*",\"$name\":\"$name\","*) ;;
+			*) continue ;;
+		esac
+		targets_add "$name" "$target"
+		[ -n "$_targets_overflow" ] && break
+		if [ -n "$slug" ] && [ "$slug" != "$name" ]; then
+			# Only attach an alias when the label map assigned it to this rule.
+			case ",$OUT," in
+				*",\"$slug\":\"$name\","*) targets_add "$slug" "$target" ;;
+			esac
+		fi
+		# Register only an emitted target, including an exact lowercase key.
+		# A missing fold marker makes the view decline fallback safely.
+		case ",$TARGETS_OUT," in
+			*",\"$slug\":\"$target\","*) folds_add "$slug" ;;
+		esac
+	done <<EOF
+$_target_names
+EOF
+	# Target overflow omits remaining suffixes only. Do not set
+	# _map_overflow: truncated means rule labels were capped.
 }
 
 # One awk pass; output encoding depends on mode (default: raw). Raw mode emits
@@ -509,7 +735,12 @@ enrich_rules_dump() {
 }
 
 build_rules_map() {
+	# Shell string lengths must count UTF-8 bytes, not locale characters.
+	LC_ALL=C
+	export LC_ALL
 	OUT=''
+	TARGETS_OUT=''
+	FOLDS_OUT=''
 	_map_keys=0
 	_map_lines=0
 	_map_overflow=''
@@ -525,10 +756,12 @@ build_rules_map() {
 		enrich_rules_dump fwlive-nft
 	fi
 
+	map_uci_rule_targets
+
 	if [ "$backend" = unknown ] && [ -z "$_enrich_error" ]; then
 		_enrich_error='no_backend'
 	fi
-	_rules_json="{\"backend\":\"$backend\",\"rules\":{$OUT}"
+	_rules_json="{\"backend\":\"$backend\",\"rules\":{$OUT},\"targets\":{${TARGETS_OUT}},\"target_folds\":{${FOLDS_OUT}}"
 	# Map limits and enrichment failures are independent outcomes.
 	_truncated=false
 	[ -n "$_map_overflow" ] && _truncated=true
@@ -627,18 +860,55 @@ poll_lines_from_input() {
 	printf '%s' "$lines"
 }
 
+read_poll_source() {
+	if [ "$1" = legacy ]; then
+		printf '%s' "$2" | ucode -S "$LIBEXEC_DIR/fwlive-poll-legacy.uc" read "$LEGACY_POLL_SERIES" "$3"
+	else
+		ubus -t 5 call log read "{\"lines\":$3,\"stream\":false}"
+	fi
+}
+
+# The file worker emits its descriptor snapshot on the first JSON line.
+# Decode only that bounded header. Only decimal components are returned, so
+# the values can be included in JSON without a second parse of the log body.
+read_legacy_file_snapshot() {
+	case "$1" in '{"file_snapshot":'*) ;; *) return 0 ;; esac
+	_snapshot_header=${1%%'
+'*}
+	[ "${#_snapshot_header}" -le 128 ] || return 0
+	case "$_snapshot_header" in
+		'{"file_snapshot":{"id":"'[0-9]*:[0-9]*:[0-9]*'","size":"'[0-9]*'"},') ;;
+		*) return 0 ;;
+	esac
+	_snapshot_value=${_snapshot_header#'{"file_snapshot":{"id":"'}
+	_snapshot_id=${_snapshot_value%%'","size":"'*}
+	_snapshot_size=${_snapshot_value#*'","size":"'}
+	_snapshot_size=${_snapshot_size%'"},'}
+	case "$_snapshot_id" in *[!0-9:]*|*:*:*:*) return 0 ;; esac
+	case "$_snapshot_size" in *[!0-9]*) return 0 ;; esac
+	[ "${#_snapshot_id}" -le 62 ] && [ "${#_snapshot_size}" -le 20 ] || return 0
+	_file_snapshot="{\"id\":\"$_snapshot_id\",\"size\":\"$_snapshot_size\"}"
+}
+
 fetch_firewall_logs() {
 	input="$1"
+	poll_source="${2:-logd}"
 	requested=$(poll_lines_from_input "$input")
 	# shellcheck disable=SC2046
-	set -- $(fwlive_adaptive_plan "$requested")
+	set -- $(fwlive_adaptive_plan "$requested" 1)
 	lines=$1
 	shed_flag=${2:-0}
-	# Adaptive plan prints: lines shed bucket
+	# Adaptive plan also returns the retained cap observed before this poll.
+	planned_cap=${4:-}
 	start_cs=$(fwlive_adaptive_clock_cs)
 	# Bound the log.read invocation with ubus's native client timeout. This
 	# begins after object lookup and does not cancel the remote logd method.
-	if ! raw=$(ubus -t 5 call log read "{\"lines\":$lines,\"stream\":false}"); then
+	_read_status=0
+	raw=$(read_poll_source "$poll_source" "$input" "$lines") || _read_status=$?
+	_file_byte_limited=0
+	if [ "$poll_source:$_read_status" = legacy:3 ]; then
+		_file_byte_limited=1
+	elif [ "$_read_status" -ne 0 ]; then
 		# Do not record ~0 ms as cold: failure is not healthy fast processing
 		# and must not clear an existing hot/shed cap.
 		out='{"log":[],"error":"log_read_failed"}'
@@ -692,26 +962,78 @@ fetch_firewall_logs() {
 		*'"messages_received":'[0-9]*) ;;
 		*) _filter_ok=0 ;;
 	esac
+	_file_snapshot=''
+	if [ "$poll_source" = legacy ] && [ "$_filter_ok" = 1 ]; then
+		read_legacy_file_snapshot "$raw"
+	fi
 	end_cs=$(fwlive_adaptive_clock_cs)
 	# Missing uptime (zero) or wrap/skew is not a healthy cold sample.
 	# Equal nonzero samples remain a valid sub-centisecond duration.
 	if [ "$_filter_ok" = 1 ] && [ "$start_cs" -gt 0 ] && \
 		[ "$end_cs" -gt 0 ] && [ "$end_cs" -ge "$start_cs" ]; then
 		_dur=$(((end_cs - start_cs) * 10))
-		fwlive_adaptive_record "$_dur" "$lines"
+		fwlive_adaptive_record "$_dur" "$lines" "$planned_cap"
 	fi
 	# The filter carries messages_received from its jsonfilter enumeration;
 	# failed/read-invalid paths keep the merge fallback at 0.
 	_trunc=0
 	[ "$shed_flag" = 1 ] && _trunc=1
 	[ "$lines" -lt "$requested" ] && _trunc=1
-	fwlive_adaptive_merge_reply "$out" "$shed_flag" "$lines" "$_trunc" 0 "$_filter_ok"
+	fwlive_adaptive_merge_reply "$out" "$shed_flag" "$lines" "$_trunc" 0 "$_filter_ok" "$_file_byte_limited" "$_file_snapshot"
 }
 
 poll_logs() {
-	# Optional JSON on $1 (rpcd may also pass argv $3 at the call site); else stdin.
-	input=$(read_rpc_input "$1")
-	fetch_firewall_logs "$input"
+	# uhttpd supplies the session in rpcd stdin. Keep the bearer token out of
+	# process arguments and strip it before the existing poll parser runs.
+	_poll_auth_status=0
+	_poll_args=$(ucode -S -e '
+		import { stdin } from "fs";
+		import { connect } from "ubus";
+
+		const request = json(stdin);
+		const sid = request?.ubus_rpc_session;
+		if (type(sid) != "string" || length(sid) != 32 ||
+		    !match(sid, /^[a-f0-9]+$/) || sid == "00000000000000000000000000000000")
+			exit(2);
+
+		const conn = connect(null, 2);
+		if (!conn)
+			exit(1);
+
+		for (let check in [["fwlive", "poll"], ["log", "read"]]) {
+			const reply = conn.call("session", "access", {
+				ubus_rpc_session: sid, scope: "ubus", object: check[0], "function": check[1]
+			});
+			if (reply?.access === false) {
+				if (check[0] == "log" && ARGV[0]) {
+					const legacy = loadfile(ARGV[1], { raw_mode: true })();
+					const source = legacy.authorize(conn, sid, ARGV[0]);
+					if (source) {
+						print(sprintf("%J", { addresses: request.addresses, source }));
+						exit(3);
+					}
+				}
+				exit(2);
+			}
+			if (reply?.access !== true)
+				exit(1);
+		}
+
+		print(sprintf("%J", { addresses: request.addresses }));
+	' "$LEGACY_POLL_SERIES" "$LIBEXEC_DIR/fwlive-poll-legacy.uc" 2>/dev/null) || _poll_auth_status=$?
+	if [ "$_poll_auth_status" -eq 3 ] && [ -n "$LEGACY_POLL_SERIES" ]; then
+		fetch_firewall_logs "$_poll_args" legacy
+		return 0
+	fi
+	if [ "$_poll_auth_status" -ne 0 ]; then
+		if [ "$_poll_auth_status" -eq 2 ]; then
+			printf '%s\n' '{"log":[],"error":"poll_access_denied"}'
+		else
+			printf '%s\n' '{"log":[],"error":"poll_auth_unavailable"}'
+		fi
+		return 0
+	fi
+	fetch_firewall_logs "$_poll_args"
 }
 
 # Parse BusyBox and bind-utils nslookup reverse output. Prefer
@@ -733,7 +1055,8 @@ parse_nslookup_name() {
 			} else if (match(low, /[^a-z0-9_]name[ \t]*=[ \t]*/)) {
 				pre = substr(low, 1, RSTART - 1)
 				sub(/[ \t]+$/, "", pre)
-				if (pre != "domain" && pre !~ /[^a-z0-9_]domain$/)
+				if (pre != "domain" && pre !~ /[^a-z0-9_]domain$/ && \
+				    pre != "canonical" && pre !~ /[^a-z0-9_]canonical$/)
 					host = substr($0, RSTART + RLENGTH)
 			}
 			if (host != "") {
@@ -1016,14 +1339,6 @@ run_selftest() {
 		echo 'is_uci_style_name: expected reject empty' >&2
 		return 1
 	fi
-	# echo would swallow -n/-E and dash echo would expand backslashes.
-	_slug=$(slug_key '-n')
-	check_eq 'slug_key -n' "$_slug" '-n' "expected -n got $_slug" || return 1
-	_slug=$(slug_key '-E')
-	check_eq 'slug_key -E' "$_slug" '-e' "expected -e got $_slug" || return 1
-	_slug=$(slug_key "$(printf 'a\\tb')")
-	check_eq 'slug_key backslash' "$_slug" "$(printf 'a\\tb')" "expected literal backslash got $_slug" || return 1
-
 	if is_resolvable_address 'not an ip'; then
 		echo 'is_resolvable_address: expected reject for spaces' >&2
 		return 1
@@ -1250,6 +1565,19 @@ Address: 127.0.0.1:53")
 	check_eq parse_nslookup_name "$got" '' "domain tab name = must not parse as name got '$got'" || return 1
 	got=$(parse_nslookup_name "name = dns.google. hostname = evil.example.")
 	check_eq parse_nslookup_name "$got" "dns.google" "standalone name = must beat hostname = got '$got'" || return 1
+	got=$(parse_nslookup_name "Server:		127.0.0.1
+Address:	127.0.0.1:53
+
+Non-authoritative answer:
+37.191.152.204.in-addr.arpa	canonical name = 37.32-27.191.152.204.in-addr.arpa
+37.32-27.191.152.204.in-addr.arpa	name = zeus-pub2.kernel.org")
+	check_eq parse_nslookup_name "$got" "zeus-pub2.kernel.org" "RFC 2317 PTR must beat canonical name got '$got'" || return 1
+	got=$(parse_nslookup_name "Server:		127.0.0.1
+Address:	127.0.0.1:53
+
+Non-authoritative answer:
+37.191.152.204.in-addr.arpa	canonical name = 37.32-27.191.152.204.in-addr.arpa")
+	check_eq parse_nslookup_name "$got" '' "CNAME-only must not return canonical target got '$got'" || return 1
 
 	run_logging_selftest || return 1
 
@@ -1404,8 +1732,7 @@ case "${1:-}" in
 				build_rules_map
 				;;
 			poll)
-				# rpcd may omit argv $3 and pass JSON on stdin.
-				poll_logs "${3:-}"
+				poll_logs
 				;;
 			resolve)
 				resolve_addresses "${3:-}"

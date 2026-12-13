@@ -77,7 +77,7 @@ function handleResUpdate(type, repo) {
 	});
 }
 
-function renderResVersion(El, type, repo) {
+function renderResVersion(node, type, repo) {
 	return L.resolveDefault(callResVersion(type, repo), {}).then((res) => {
 		let resEl = E([
 			E('button', {
@@ -87,23 +87,23 @@ function renderResVersion(El, type, repo) {
 			updateResVersion(E('span', { style: 'border: unset; font-weight: bold; align-items: center' }), res.version)
 		]);
 
-		if (El) {
-			El.appendChild(resEl);
-			El.lastChild.style.display = 'flex';
+		if (node) {
+			node.appendChild(resEl);
+			node.lastChild.style.display = 'flex';
 		} else
-			El = resEl;
+			node = resEl;
 
-		return El;
+		return node;
 	});
 }
 
-function updateResVersion(El, version) {
-	if (El) {
-		El.style.color = version ? 'green' : 'red';
-		El.innerHTML = '&ensp;%s'.format(version || _('not found'));
+function updateResVersion(node, version) {
+	if (node) {
+		node.style.color = version ? 'green' : 'red';
+		node.innerHTML = '&ensp;%s'.format(version || _('not found'));
 	}
 
-	return El;
+	return node;
 }
 
 return view.extend({
@@ -208,15 +208,18 @@ return view.extend({
 			return E([
 				E('button', {
 					'class': 'cbi-button cbi-button-apply',
-					'click': ui.createHandlerFn(this, () => {
-						let weight = document.getElementById(ElId);
+					'click': ui.createHandlerFn(this, async () => {
+						const weight = document.getElementById(ElId);
+						weight.replaceChildren();
 
-						weight.innerHTML = '';
-						return hm.checkurls.forEach((site) => {
-							L.resolveDefault(callConnStat(site[0]), {}).then((res) => {
-								weight.innerHTML += '<span style="color:%s">&ensp;%s</span>'.format((res.httpcode && res.httpcode.match(/^20\d$/)) ? 'green' : 'red', site[1]);
-							});
-						});
+						for (const site of hm.checkurls) {
+							const res = await L.resolveDefault(callConnStat(site[0]), {});
+								const ok = /^20\d$/.test(res.httpcode || '');
+
+								weight.appendChild(E('span', {
+									'style': `color:${ok ? 'green' : 'red'}`
+								}, `\u2002${site[1]}`));
+						}
 					})
 				}, [ _('Check') ]),
 				E('strong', { id: ElId }, [
@@ -239,7 +242,7 @@ return view.extend({
 			so.renderWidget = function(section_id, option_index, cfgvalue) {
 				const cval = new URL(cfgvalue || this.default);
 				//console.info(cval.toString());
-				let El = form.Value.prototype.renderWidget.call(this, section_id, option_index, cval.host);
+				let node = form.Value.prototype.renderWidget.call(this, section_id, option_index, cval.host);
 
 				let resEl = E('div',  { 'class': 'control-group' }, [
 					E('select', {
@@ -278,13 +281,13 @@ return view.extend({
 					return true;
 				}, 'change');
 
-				let newEl = E('div', { style: 'font-weight: bold; align-items: center; display: flex' }, []);
-				if (El) {
-					newEl.appendChild(E([El, resEl]));
+				let new_node = E('div', { style: 'font-weight: bold; align-items: center; display: flex' }, []);
+				if (node) {
+					new_node.appendChild(E([node, resEl]));
 				} else
-					newEl.appendChild(resEl);
+					new_node.appendChild(resEl);
 
-				return newEl;
+				return new_node;
 			}
 		}
 		so.onchange = function(ev, section_id, value) {
@@ -344,12 +347,12 @@ return view.extend({
 			so.value.apply(so, repo);
 		})
 		so.renderWidget = function(/* ... */) {
-			let El = form.ListValue.prototype.renderWidget.apply(this, arguments);
+			let node = form.ListValue.prototype.renderWidget.apply(this, arguments);
 
-			El.classList.add('control-group');
-			El.firstChild.style.width = '10em';
+			node.classList.add('control-group');
+			node.firstChild.style.width = '10em';
 
-			return renderResVersion.call(this, El, 'dashboard', this.default);
+			return renderResVersion.call(this, node, 'dashboard', this.default);
 		}
 		so.onchange = function(ev, section_id, value) {
 			this.default = value;
@@ -498,7 +501,7 @@ return view.extend({
 		so.value('redir', _('Redirect TCP'));
 		if (features.has_tproxy)
 			so.value('redir_tproxy', _('Redirect TCP + TProxy UDP'));
-		if (features.has_ip_full && features.has_tun) {
+		if (features.has_tun) {
 			so.value('redir_tun', _('Redirect TCP + Tun UDP'));
 			so.value('tun', _('Tun TCP/UDP'));
 		} else
@@ -596,7 +599,7 @@ return view.extend({
 			}
 		}
 		so.renderWidget = function(section_id, option_index, cfgvalue) {
-			let node = hm.TextValue.prototype.renderWidget.call(this, section_id, option_index, cfgvalue);
+			let node = hm.TextValue.prototype.renderWidget.apply(this, arguments);
 			const cbid = this.cbid(section_id) + '._outer_sni';
 
 			node.appendChild(E('div',  { 'class': 'control-group' }, [
@@ -611,7 +614,7 @@ return view.extend({
 					click: ui.createHandlerFn(this, () => {
 						this.hm_options.params = document.getElementById(cbid).value;
 
-						return hm.handleGenKey.call(this, this.hm_options);
+						return hm.handleGenKey.call(this, section_id, this.hm_options);
 					})
 				}, [ _('Generate') ])
 			]));

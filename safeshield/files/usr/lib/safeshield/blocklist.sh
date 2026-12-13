@@ -177,6 +177,17 @@ ss_read_installed_version() {
 	printf '%s' "$version"
 }
 
+ss_device_credential_path() {
+	printf '%s' "${SS_DEVICE_CREDENTIAL_FILE:-/etc/smartsafehub/device-credential.json}"
+}
+
+ss_device_credential_token() {
+	local path
+	path="$(ss_device_credential_path)"
+	[ -r "$path" ] || return 1
+	ss_json_get_file "$path" '@.token'
+}
+
 ss_write_resolve_payload() {
 	local out="$1"
 	local model vendor arch memory physical_fingerprint safeshield_version
@@ -202,7 +213,6 @@ ss_write_resolve_payload() {
 
 	cat >"$out" <<__SAFESHIELD_JSON__
 {
-  "license_key": $(ss_json_value "$ss_license_key"),
   "device": {
     "physical_fingerprint": $(ss_json_value "$physical_fingerprint"),
     "fingerprint_version": ${SS_FINGERPRINT_VERSION:-1},
@@ -252,14 +262,17 @@ ss_http_post_json() {
 	local out="$3"
 	local authorization="${4:-}"
 	local data rc log_file
+	local api_timeout=20
 
 	SS_HTTP_STATUS=''
+	case "$url" in https://*) ;; *) return 1 ;; esac
 
 	if command_exists curl; then
 		if [ -n "$authorization" ]; then
-			SS_HTTP_STATUS="$(curl -sS \
-				--connect-timeout "$ss_download_timeout" \
-				--max-time "$ss_download_timeout" \
+			SS_HTTP_STATUS="$(curl --disable -sS \
+				--proto '=https' --noproxy '*' --location --max-redirs 0 \
+				--connect-timeout "$api_timeout" \
+				--max-time "$api_timeout" \
 				-H 'Content-Type: application/json' \
 				-H 'Accept: application/json' \
 				-H "Authorization: ${authorization}" \
@@ -268,9 +281,10 @@ ss_http_post_json() {
 				-w '%{http_code}' \
 				"$url")" || return $?
 		else
-			SS_HTTP_STATUS="$(curl -sS \
-				--connect-timeout "$ss_download_timeout" \
-				--max-time "$ss_download_timeout" \
+			SS_HTTP_STATUS="$(curl --disable -sS \
+				--proto '=https' --noproxy '*' --location --max-redirs 0 \
+				--connect-timeout "$api_timeout" \
+				--max-time "$api_timeout" \
 				-H 'Content-Type: application/json' \
 				-H 'Accept: application/json' \
 				--data-binary "@${payload}" \
@@ -295,7 +309,7 @@ ss_http_post_json() {
 
 	if ss_uclient_supports '--post-file' && ss_uclient_supports '--header'; then
 		if [ -n "$authorization" ]; then
-			if uclient-fetch "$url" -O "$out" --timeout="${ss_download_timeout}" \
+			if uclient-fetch "$url" -O "$out" --timeout="${api_timeout}" \
 				--header='Content-Type: application/json' \
 				--header='Accept: application/json' \
 				--header="Authorization: ${authorization}" \
@@ -305,7 +319,7 @@ ss_http_post_json() {
 				rc=$?
 			fi
 		else
-			if uclient-fetch "$url" -O "$out" --timeout="${ss_download_timeout}" \
+			if uclient-fetch "$url" -O "$out" --timeout="${api_timeout}" \
 				--header='Content-Type: application/json' \
 				--header='Accept: application/json' \
 				--post-file="$payload" 2>"$log_file"; then
@@ -327,7 +341,7 @@ ss_http_post_json() {
 	}
 
 	if ss_uclient_supports '--post-file'; then
-		if uclient-fetch "$url" -O "$out" --timeout="${ss_download_timeout}" --post-file="$payload" 2>"$log_file"; then
+		if uclient-fetch "$url" -O "$out" --timeout="${api_timeout}" --post-file="$payload" 2>"$log_file"; then
 			rc=0
 		else
 			rc=$?
@@ -339,7 +353,7 @@ ss_http_post_json() {
 	if ss_uclient_supports '--post-data'; then
 		data="$(cat "$payload")"
 		if ss_uclient_supports '--header'; then
-			if uclient-fetch "$url" -O "$out" --timeout="${ss_download_timeout}" \
+			if uclient-fetch "$url" -O "$out" --timeout="${api_timeout}" \
 				--header='Content-Type: application/json' \
 				--header='Accept: application/json' \
 				--post-data="$data" 2>"$log_file"; then
@@ -348,7 +362,7 @@ ss_http_post_json() {
 				rc=$?
 			fi
 		else
-			if uclient-fetch "$url" -O "$out" --timeout="${ss_download_timeout}" --post-data="$data" 2>"$log_file"; then
+			if uclient-fetch "$url" -O "$out" --timeout="${api_timeout}" --post-data="$data" 2>"$log_file"; then
 				rc=0
 			else
 				rc=$?
@@ -362,40 +376,34 @@ ss_http_post_json() {
 	return 1
 }
 
+# Artifact transfer uses uclient-fetch regardless of whether curl is installed.
+# uclient --timeout is a network inactivity timeout, not a whole-file deadline.
+# The caller verifies the downloaded artifact's size and SHA256 before use.
 ss_http_get_file() {
 	local url="$1"
 	local out="$2"
 	local rc log_file
 
 	SS_HTTP_STATUS=''
-
-	if command_exists curl; then
-		SS_HTTP_STATUS="$(curl -LSs \
-			--connect-timeout "$ss_download_timeout" \
-			--max-time "$ss_download_timeout" \
-			-o "$out" \
-			-w '%{http_code}' \
-			"$url")" || return $?
-
-		case "$SS_HTTP_STATUS" in
-			2[0-9][0-9])
-				return 0
-				;;
-			*)
-				return 1
-				;;
-		esac
-	fi
-
+	case "$url" in https://*) ;; *) return 1 ;; esac
 	command_exists uclient-fetch || return 1
 	log_file="${out}.uclient.txt"
-	rm -f "$log_file"
-	if uclient-fetch "$url" -O "$out" --timeout="${ss_download_timeout}" 2>"$log_file"; then
+	rm -f "$out" "$log_file"
+	if uclient-fetch -q "$url" -O "$out" --timeout="${ss_download_timeout}" 2>"$log_file"; then
 		rc=0
 	else
 		rc=$?
+		rm -f "$out"
 	fi
-	ss_http_finish_uclient_request "$log_file" "$rc"
+	# Signed artifact URLs may occur in uclient's diagnostic output. Never
+	# forward the raw log to syslog or UI, including on download failure.
+	SS_HTTP_STATUS="$(ss_http_status_from_uclient_log "$log_file")"
+	rm -f "$log_file"
+	if [ "$rc" -ne 0 ]; then
+		printf 'SafeShield artifact transfer failed (exit=%s, http=%s)\n' \
+			"$rc" "${SS_HTTP_STATUS:-unknown}" >&2
+	fi
+	return "$rc"
 }
 
 ss_artifact_source_action() {
@@ -494,22 +502,25 @@ ss_resolve_artifact_sources() {
 }
 
 ss_resolve_artifact() {
-	local url response payload retries ok statistics_entitlement_rc
+	local url response payload retries ok statistics_entitlement_rc device_credential
 
 	SS_RESOLVE_ERROR_CODE='api_resolve_failed'
-	url='https://www.smartsafehub.com/api/v1/licenses/resolve'
+	url='https://www.smartsafehub.com/api/v1/devices/sync'
 	payload="$SS_API_PAYLOAD"
 	response="$SS_API_RESPONSE"
 
 	ss_status_set artifact_download_url_present "0"
 
-	if [ -z "$ss_license_key" ]; then
-		log_info "license_key is empty; resolving SafeShield artifact as unlicensed/free device"
-		ss_status_set license_plan "free"
-		ss_status_set license_status "unlicensed"
-	fi
-
 	ss_write_resolve_payload "$payload" || return 1
+	device_credential="$(ss_device_credential_token 2>/dev/null || true)"
+	if [ -z "$device_credential" ]; then
+		log_warn "SmartSafeHub device credential is not available yet; retrying on the next refresh"
+		SS_RESOLVE_ERROR_CODE='device_registration_pending'
+		ss_status_set device_registration_status 'pending'
+		ss_status_set health_api_resolve "0"
+		return 1
+	fi
+	ss_status_set device_registration_status 'registered'
 
 	retries=1
 	ok=0
@@ -517,7 +528,7 @@ ss_resolve_artifact() {
 		ss_should_stop && return 130
 		log_info "Resolving SafeShield artifact via Hub API (try ${retries}/${ss_download_retry})"
 
-		if ss_http_post_json "$url" "$payload" "$response" && [ -s "$response" ]; then
+		if ss_http_post_json "$url" "$payload" "$response" "Device ${device_credential}" && [ -s "$response" ]; then
 			ok=1
 			break
 		fi
@@ -546,8 +557,8 @@ ss_resolve_artifact() {
 	ss_resolved_artifact_version="$(ss_json_get_file "$response" '@.artifact.version')"
 	ss_resolved_artifact_unique_domains="$(ss_json_get_file "$response" '@.artifact.unique_domains')"
 	ss_resolved_artifact_rules="$(ss_json_get_file "$response" '@.artifact.rules')"
-	ss_resolved_license_plan="$(ss_json_get_file "$response" '@.license.plan')"
-	ss_resolved_license_status="$(ss_json_get_file "$response" '@.license.status')"
+	ss_resolved_entitlement_plan="$(ss_json_get_file "$response" '@.entitlement.plan')"
+	ss_resolved_entitlement_status="$(ss_json_get_file "$response" '@.entitlement.status')"
 	ss_resolved_device_profile="$(ss_json_get_file "$response" '@.device.profile')"
 
 	if command -v ss_statistics_sync_upload_entitlement >/dev/null 2>&1; then
@@ -555,7 +566,7 @@ ss_resolve_artifact() {
 		ss_statistics_sync_upload_entitlement "$response" || statistics_entitlement_rc=$?
 		case "$statistics_entitlement_rc" in
 			0) ;;
-			2) log_info "Cloud statistics upload is not enabled for the current license" ;;
+			2) log_info "Cloud statistics upload is not enabled for the current plan" ;;
 			*) log_warn "Hub API response did not include usable statistics upload credentials" ;;
 		esac
 	fi
@@ -572,12 +583,12 @@ ss_resolve_artifact() {
 	ss_status_set artifact_version "$ss_resolved_artifact_version"
 	ss_status_set artifact_unique_domains "${ss_resolved_artifact_unique_domains:-0}"
 	ss_status_set artifact_rules "${ss_resolved_artifact_rules:-0}"
-	ss_status_set license_plan "${ss_resolved_license_plan:-free}"
-	ss_status_set license_status "${ss_resolved_license_status:-unlicensed}"
+	ss_status_set entitlement_plan "${ss_resolved_entitlement_plan:-free}"
+	ss_status_set entitlement_status "${ss_resolved_entitlement_status:-unlicensed}"
 	ss_status_set device_profile "$ss_resolved_device_profile"
 	SS_RESOLVE_ERROR_CODE=''
 
-	log_ok "Resolved ${ss_resolved_artifact_tier:-unknown}/${ss_resolved_artifact_version:-unknown} artifact sources for plan ${ss_resolved_license_plan:-free}"
+	log_ok "Resolved ${ss_resolved_artifact_tier:-unknown}/${ss_resolved_artifact_version:-unknown} artifact sources for plan ${ss_resolved_entitlement_plan:-free}"
 }
 
 ss_verify_artifact_sha256() {
@@ -863,7 +874,80 @@ ss_merge_sorted_api_sources() {
 	sort -m -u "$@" >"$out"
 }
 
+# Build the final blocked-rule stream without two full-sized domain copies.
+# Keep the ancestor/equal precedence used by ss_filter_domains_shadowed_by_ancestors:
+# local allow > local block > Hub allow > Hub block.
+ss_write_effective_block_rules() {
+	local shadow_file="$1"
+	local local_blocks="$2"
+	local api_blocks="$3"
+	local output="$4"
+	local prefix="$5"
+	local suffix="$6"
+
+	# With no effective allow rules there is nothing to shadow the Hub blocks.
+	# Avoid building an AWK lookup table and splitting every domain, but keep
+	# the same local-first ordering and input validation as the normal path.
+	if [ ! -s "$shadow_file" ]; then
+		awk -v local_blocks="$local_blocks" -v prefix="$prefix" -v suffix="$suffix" '
+			FILENAME == local_blocks {
+				if ($0 != "") print prefix $0 suffix
+				next
+			}
+			/^[a-z0-9._-]+$/ { print prefix $0 suffix }
+		' "$local_blocks" "$api_blocks" >"$output"
+		return $?
+	fi
+
+	awk -v shadow_file="$shadow_file" -v local_blocks="$local_blocks" \
+		-v prefix="$prefix" -v suffix="$suffix" '
+		FILENAME == shadow_file {
+			if ($0 != "") shadow[$0] = 1
+			next
+		}
+		FILENAME == local_blocks {
+			if ($0 != "") print prefix $0 suffix
+			next
+		}
+		/^[a-z0-9._-]+$/ {
+			if ($0 in shadow) next
+			n = split($0, labels, ".")
+			ancestor = labels[n]
+			for (i = n - 1; i >= 1; i--) {
+				ancestor = labels[i] "." ancestor
+				if (ancestor in shadow) next
+			}
+			print prefix $0 suffix
+		}
+	' "$shadow_file" "$local_blocks" "$api_blocks" >"$output"
+}
+
+# Merge scratch files live on tmpfs.  API shards and local lists are retained
+# for refresh retry/reuse, but these derived copies are never reused.
+ss_cleanup_merge_scratch() {
+	rm -f \
+		"${SS_TMP_DIR}/api-blocks.domains" \
+		"${SS_TMP_DIR}/api-allows.domains" \
+		"${SS_TMP_DIR}/effective-local-blocks.domains" \
+		"${SS_TMP_DIR}/effective-api-allows.domains" \
+		"${SS_TMP_DIR}/effective-allows.domains" \
+		"${SS_TMP_DIR}/effective-api-blocks.domains" \
+		"${SS_TMP_DIR}/final-blocks.domains"
+}
+
+# Always release derived tmpfs storage, including when validation fails.
 ss_merge_lists() {
+	local result=0
+	# Firmware refresh uses the C locale.  Enforce it here too so direct
+	# calls (including CI) retain the exact same bytewise domain order.
+	local LC_ALL=C
+	export LC_ALL
+	ss_merge_lists_inner "$@" || result=$?
+	ss_cleanup_merge_scratch
+	return "$result"
+}
+
+ss_merge_lists_inner() {
 	local final
 	local api_blocks="${SS_TMP_DIR}/api-blocks.domains"
 	local api_allows="${SS_TMP_DIR}/api-allows.domains"
@@ -872,10 +956,9 @@ ss_merge_lists() {
 	local effective_local_blocks="${SS_TMP_DIR}/effective-local-blocks.domains"
 	local effective_api_allows="${SS_TMP_DIR}/effective-api-allows.domains"
 	local effective_allows="${SS_TMP_DIR}/effective-allows.domains"
-	local effective_api_blocks="${SS_TMP_DIR}/effective-api-blocks.domains"
-	local final_blocks="${SS_TMP_DIR}/final-blocks.domains"
 	local final_size_kb
 	local valid_count
+	local rule_prefix rule_suffix
 
 	final="$(ss_blocklist_tmp_path)" || return 1
 	: >"$final" || return 1
@@ -916,39 +999,39 @@ ss_merge_lists() {
 		rm -f "$final"
 		return 1
 	}
-	ss_filter_domains_shadowed_by_ancestors "$effective_allows" "$api_blocks" "$effective_api_blocks" || {
+	# Produce final rule lines directly rather than materializing both a full
+	# filtered API blocklist and a second combined domain list.  The input API
+	# shards were already merged and sorted above; the final sort preserves the
+	# exact dnsmasq rule order/deduplication of the old pipeline.
+	if ss_dnsmasq_safeshield_block_supported; then
+		rule_prefix='safeshield-block=/'
+		rule_suffix='/'
+	else
+		rule_prefix='address=/'
+		rule_suffix='/#'
+	fi
+	ss_write_effective_block_rules \
+		"$effective_allows" "$effective_local_blocks" "$api_blocks" \
+		"$final" "$rule_prefix" "$rule_suffix" || {
 		rm -f "$final"
 		return 1
 	}
-	{
-		[ -f "$effective_local_blocks" ] && cat "$effective_local_blocks"
-		[ -f "$effective_api_blocks" ] && cat "$effective_api_blocks"
-	} | sort -u >"$final_blocks" || {
+	# Sort by the domain field (between slashes), not the whole dnsmasq rule.
+	# Sorting full rules changes legacy ordering for domain-prefix pairs such
+	# as foo and foo-bar, causing otherwise identical refreshes to differ.
+	# The domain field cannot contain '/' after normalization.  -o keeps the
+	# output in-place without allocating a second full-size domain copy.
+	# Bound GNU sort's in-memory buffer on low-memory routers.  External sort
+	# runs may use more temporary disk space; the final order is unchanged.
+	sort -S 1M -u -t/ -k2,2 -o "$final" "$final" || {
 		rm -f "$final"
 		return 1
 	}
-
+	# Preserve the cancellation point from the original merge pipeline.
 	ss_should_stop && {
 		rm -f "$final"
 		return 130
 	}
-
-	if [ -s "$final_blocks" ]; then
-		if ss_dnsmasq_safeshield_block_supported; then
-			awk '{ print "safeshield-block=/" $0 "/" }' "$final_blocks" >"$final" || {
-				rm -f "$final"
-				return 1
-			}
-		else
-			# Stock dnsmasq does not understand the SafeShield extension. Preserve
-			# protection with the standard address rule and leave statistics off.
-			awk '{ print "address=/" $0 "/#" }' "$final_blocks" >"$final" || {
-				rm -f "$final"
-				return 1
-			}
-		fi
-	fi
-
 	if [ -s "$effective_allows" ]; then
 		awk '{ print "server=/" $0 "/#" }' "$effective_allows" >>"$final" || {
 			rm -f "$final"

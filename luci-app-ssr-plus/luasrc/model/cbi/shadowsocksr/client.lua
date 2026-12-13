@@ -48,7 +48,7 @@ local function clash_display_name(s)
 	return "[CLASH]"
 end
 
-m = Map("shadowsocksr", translate("ShadowSocksR Plus+ Settings"), translate("<h3>Support SS/SSR/V2RAY/XRAY/TROJAN/TUIC/HYSTERIA2/NAIVEPROXY/SOCKS5/CLASH etc.</h3>"))
+m = Map("shadowsocksr", translate("ShadowSocksR Plus+ Settings"), translate("<h3>Support SS/SSR/V2RAY/XRAY/TROJAN/TUIC/HYSTERIA2/ANYTLS/NAIVEPROXY/SOCKS5/CLASH etc.</h3>"))
 m:section(SimpleSection).template = "shadowsocksr/status"
 
 local server_table = {}
@@ -108,6 +108,21 @@ o:value("router", translate("IP Route Mode"))
 o:value("all", translate("Global Mode"))
 o.default = gfw
 
+o = s:option(Flag, "ipv6_support", translate("IPv6 Traffic Proxy"))
+o.description = translate("Proxy IPv6 traffic using the selected running mode.<br>Allow AAAA replies while enabled and restore the DNS filter when stopped.")
+o.default = "0"
+o.rmempty = false
+function o.validate(self, value, section)
+	if value == "1" then
+		local has_nft = is_finded("nft") and is_finded("fw4")
+		local has_ipt = is_finded("ip6tables") and is_finded("ipset") and is_finded("fw3")
+		if not has_nft and not has_ipt then
+			return nil, translate("IPv6 proxy requires nftables (fw4+nft) or ip6tables (fw3+ip6tables+ipset).")
+		end
+	end
+	return value
+end
+
 o = s:option(ListValue, "dports", translate("Proxy Ports"))
 o:value("1", translate("All Ports"))
 o:value("2", translate("Only Common Ports"))
@@ -161,11 +176,15 @@ o.description = translate("Custom DNS Server format as tcp://IP:PORT or tls://DO
 o.default = "tcp://8.8.4.4:53,tcp://8.8.8.8:53"
 
 o = s:option(Flag, "filter_aaaa", translate("Disable IPv6 for Overseas FQDN"))
-o:depends("pdnsd_enable", "1")
-o:depends("pdnsd_enable", "4")
-o:depends("pdnsd_enable", "7")
+o:depends({pdnsd_enable = "1", ipv6_support = false})
+o:depends({pdnsd_enable = "4", ipv6_support = false})
+o:depends({pdnsd_enable = "7", ipv6_support = false})
 o.rmempty = false
 o.default = "1"
+
+-- Dependency hiding must not delete the saved IPv4-mode preference.
+function o.remove(self, section)
+end
 
 if is_finded("chinadns-ng") then
 	o = s:option(Value, "chinadns_ng_tunnel_forward", translate("Anti-pollution DNS Server"))
@@ -247,7 +266,7 @@ if is_finded("chinadns-ng") then
 	end
 end
 
-m:append(Template("shadowsocksr/client_dns_defaults"))
-m:append(Template("shadowsocksr/status_bottom"))
+local dns_defaults_section = m:section(SimpleSection)
+dns_defaults_section.template = "shadowsocksr/client_dns_defaults"
 
 return m

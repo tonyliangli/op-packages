@@ -2,7 +2,7 @@
 
 'use strict';
 
-import { access, lsdir, lstat, mkstemp, popen, readfile, writefile } from 'fs';
+import { access, dirname, lsdir, lstat, mkstemp, popen, readfile, writefile } from 'fs';
 import {
 	shellQuote, isBinary, executeCommand, yqRead, yqReadFile,
 	HM_DIR, EXE_DIR, SDL_DIR, RUN_DIR
@@ -44,7 +44,7 @@ const methods = {
 		args: { type: 'type', params: 'params' },
 		call: function(req) {
 			/* https://github.com/MetaCubeX/mihomo/blob/Alpha/component/generator/cmd.go */
-			if (!(req.args?.type in ['uuid',
+			if (!(req.args?.type in ['uuid', 'ss-password',
 				'reality-keypair', 'wg-keypair', 'sudoku-keypair',
 				'age-x25519', 'age-mlkem768-x25519', 'age-convert',
 				'vless-mlkem768', 'vless-x25519',
@@ -73,6 +73,8 @@ const methods = {
 				for (let line = fd.read('line'); length(line); line = fd.read('line')) {
 					if (type === 'uuid')
 						result.uuid = trim(line);
+					if (type === 'ss-password')
+						result.password = trim(line);
 					else if (type in ['reality-keypair', 'wg-keypair', 'sudoku-keypair']) {
 						let priv = match(trim(line), /PrivateKey: (.*)/);
 						if (priv)
@@ -199,7 +201,6 @@ const methods = {
 
 			features.has_luci_app_tinyfilemanager = system(`[ -n "$(${use_apk ? 'apk list -qI' : 'opkg list-installed'} luci-app-tinyfilemanager)" ]`) == 0 || null; // @less_25_12
 			features.has_dnsmasq_full = system(`[ -n "$(${use_apk ? 'apk list -qI' : 'opkg list-installed'} dnsmasq-full)" ]`) == 0 || null; // @less_25_12
-			features.has_ip_full = access('/usr/libexec/ip-full');
 			features.has_stunclient = access('/usr/bin/stunclient');
 			features.has_tcp_brutal = hasKernelModule('brutal.ko');
 			features.has_tproxy = hasKernelModule('nft_tproxy.ko') || access('/etc/modules.d/nft-tproxy');
@@ -385,7 +386,7 @@ const methods = {
 			if (req.args?.isbinary == 1)
 				content = b64dec(content);
 
-			//system(`mkdir -p ${HM_DIR}/${req.args?.type}`);
+			system(`mkdir -p ${dirname(file)}`);
 			writefile(file, content);
 
 			return { result: true };
@@ -406,7 +407,7 @@ const methods = {
 
 			const file = `${HM_DIR}/${req.args?.type}/${req.args?.filename}`;
 
-			//system(`mkdir -p ${HM_DIR}/${req.args?.type}`);
+			system(`mkdir -p ${dirname(file)}`);
 			let exitcode = wGET(req.args?.url, req.args?.header, file);
 
 			if (exitcode === 0) {

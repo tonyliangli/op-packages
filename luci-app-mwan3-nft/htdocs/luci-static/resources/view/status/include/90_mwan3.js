@@ -1,7 +1,7 @@
 'use strict';
 'require baseclass';
 'require rpc';
-'require uci';
+'require mwan3.components as components';
 
 const callMwan3Status = rpc.declare({
 	object: 'mwan3',
@@ -10,107 +10,37 @@ const callMwan3Status = rpc.declare({
 	expect: {  },
 });
 
-function getStatusBackgroundClass(status) {
-	switch (status) {
-		case 'online':
-			return 'label success';
-		case 'offline':
-			return 'label warning';
-		case 'disabled':
-			return 'label';
-		case 'notracking':
-			return 'label';
-		default:
-			return 'label';
-	}
-}
-
 return baseclass.extend({
 	title: _('MultiWAN Manager'),
 
 	load: function() {
-		return uci.load('mwan3').then(function() {
-			var globals = uci.sections('mwan3', 'globals');
-			if (!globals || !globals[0] || globals[0].show_overview !== '1')
-				return null;
-			return Promise.all([
-				callMwan3Status("interfaces"),
-			]);
-		});
+		return Promise.all([
+			callMwan3Status("interfaces"),
+		]);
 	},
 
 	render: function (result) {
-		if (!result)
+		if (!result[0].interfaces)
 			return null;
 
-		if (!result[0]?.interfaces || Object.keys(result[0].interfaces).length === 0)
-			return null;
+		components.loadStyle();
 
-		// Основной контейнер
-		var container = E('div', { 'class': 'cbi-section' });
-
-		// Таблица с системными классами LuCI
-		var table = E('table', { 'class': 'table cbi-section-table' });
-
-		// Заголовок
-		var thead = E('tr', { 'class': 'tr cbi-section-table-titles' });
-		thead.appendChild(E('th', { 'class': 'th left' }, [ _('Interface') ]));
-		thead.appendChild(E('th', { 'class': 'th left' }, [ _('Status') ]));
-		thead.appendChild(E('th', { 'class': 'th left' }, [ _('Uptime') ]));
-		table.appendChild(thead);
-
-		// Тело таблицы
-		var tbody = E('tbody');
+		var container = E('div', { 'class': 'mwan3-flexwrap' });
 
 		for (var iface in result[0].interfaces) {
-			var state = '';
-			var time = '';
-			var statusType = result[0].interfaces[iface].status;
+			var d = result[0].interfaces[iface];
+			var si = components.statusInfo(d);
 
-			switch (statusType) {
-				case 'online':
-					state = _('Online');
-					time = '%t'.format(result[0].interfaces[iface].online);
-					break;
-				case 'offline':
-					state = _('Offline');
-					time = '%t'.format(result[0].interfaces[iface].offline);
-					break;
-				case 'notracking':
-					state = _('No Tracking');
-					if ((result[0].interfaces[iface].uptime) > 0) {
-						time = '%t'.format(result[0].interfaces[iface].uptime);
-					} else {
-						time = '';
-					}
-					break;
-				default:
-					state = _('Disabled');
-					time = '';
-					break;
-			}
+			var children = [
+				E('div', {}, [ E('strong', {}, _('Interface') + ':\u00a0'), iface ]),
+				E('div', {}, [ E('strong', {}, _('Status') + ':\u00a0'), components.statusText(si.label, si.severity) ]),
+			];
 
-			var tr = E('tr', { 'class': 'tr cbi-section-table-row' });
+			if (si.duration != null)
+				children.push(E('div', {}, [ E('strong', {}, si.durationLabel + ':\u00a0'), '%t'.format(si.duration) ]));
 
-			// Ячейка интерфейса
-			tr.appendChild(E('td', { 'class': 'td left' }, [
-				E('strong', {}, [ iface ])
-			]));
-
-			// Ячейка статуса с цветным фоном через системные классы label
-			var statusClass = getStatusBackgroundClass(statusType);
-			tr.appendChild(E('td', { 'class': 'td left' }, [
-				E('span', { 'class': statusClass }, [ state ])
-			]));
-
-			// Ячейка времени
-			tr.appendChild(E('td', { 'class': 'td left' }, [ time || '' ]));
-
-			tbody.appendChild(tr);
+			container.appendChild(components.card(si.severity, children, 'mwan3-card--sm mwan3-card--grow'));
 		}
-
-		table.appendChild(tbody);
-		container.appendChild(table);
 
 		return container;
 	}

@@ -60,9 +60,9 @@ document.head.append(E('style', {'type': 'text/css'},
 }
 `));
 
-const btnStyleEnabled  = 'btn cbi-button-save';
-const btnStyleDisabled = 'btn cbi-button-reset';
-const btnStyleApply    = 'btn cbi-button-apply';
+const btnStyleEnabled  = 'btn cbi-button-positive';
+const btnStyleDisabled = 'btn cbi-button-negative';
+const btnStyleApply    = 'btn cbi-button-action';
 
 var Timefield = ui.Textfield.extend({
 	secToString(value) {
@@ -227,7 +227,9 @@ return view.extend({
 			}
 		}).catch(e => {
 			ui.addNotification(null,
-				E('p', _('Failed to get %s init status: %s').format(this.appName, e)));
+				E('p', _('Failed to get %s init status: %s').format(this.appName, e)),
+				'warning'
+			);
 		});
 	},
 
@@ -239,7 +241,9 @@ return view.extend({
 			return true;
 		}).catch(e => {
 			ui.addNotification(null,
-				E('p', _('Service action failed "%s %s": %s').format(this.appName, action, e)));
+				E('p', _('Service action failed "%s %s": %s').format(this.appName, action, e)),
+				'warning'
+			);
 		});
 	},
 
@@ -659,8 +663,10 @@ return view.extend({
 					return this.callback(rc);
 				};
 			}).catch(e => {
-				ui.addNotification(null, E('p', _('Unable to save the contents')
-					+ ': %s'.format(e.message)));
+				ui.addNotification(null,
+					E('p', _('Unable to save the contents') + ': %s'.format(e.message)),
+					'warning'
+				);
 			});
 		},
 
@@ -690,8 +696,10 @@ return view.extend({
 			this.getInit(),
 			uci.load(this.appName),
 		]).catch(e => {
-			ui.addNotification(
-				null, E('p', _('An error has occurred') + ': %s'.format(e.message)));
+			ui.addNotification(null,
+				E('p', _('An error has occurred') + ': %s'.format(e.message)),
+				'warning'
+			);
 		});
 	},
 
@@ -1001,7 +1009,7 @@ return view.extend({
 		o.value(8,  '8 ' + _('sec'));
 		o.value(9,  '9 ' + _('sec'));
 		o.value(10, '10 ' + _('sec'));
-		o.default = '2';
+		o.default = '3';
 
 		// enabled
 		o = s.taboption('main', form.Flag, 'enabled',

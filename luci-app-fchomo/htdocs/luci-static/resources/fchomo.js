@@ -8,6 +8,10 @@
 'require ui';
 'require validation';
 
+document.querySelector('head').appendChild(E('script', {
+	src: L.resource('fchomo/md5.js')
+}));
+
 function funcSed(originFunc, matrix = [], closure = []) {
 	if (isEmpty(matrix))
 		return originFunc;
@@ -264,7 +268,7 @@ const preset_outbound = {
 		['COMPATIBLE']
 	],
 	direct: [
-		['', _('null')],
+		['', _('none')],
 		['DIRECT'],
 		['GLOBAL']
 	],
@@ -288,7 +292,7 @@ const routing_port_type = [
 	['common_udpport', _('Common ports (bypass P2P traffic)'), uci.get('fchomo', 'config', 'common_udpport') || '20-21,22,53,80,110,143,443,853,993,995,8080,8443,9418'],
 	['smtp_tcpport', _('%s ports').format(_('SMTP')), uci.get('fchomo', 'config', 'smtp_tcpport') || '465,587'],
 	['stun_port', _('%s ports').format(_('STUN')), uci.get('fchomo', 'config', 'stun_port') || '3478,19302'],
-	['turn_port', _('%s ports').format(_('TURN')), uci.get('fchomo', 'config', 'turn_port') || '5349'],
+	['turn_tcpport', _('%s ports').format(_('TURN')), uci.get('fchomo', 'config', 'turn_tcpport') || '5349'],
 	['google_fcm_port', _('%s ports').format(_('Google FCM')), uci.get('fchomo', 'config', 'google_fcm_port') || '443,5228-5230'],
 	['steam_client_port', _('%s ports').format(_('Steam Client')), uci.get('fchomo', 'config', 'steam_client_port') || '27015-27050'],
 	['steam_p2p_udpport', _('%s ports').format(_('Steam P2P')), uci.get('fchomo', 'config', 'steam_p2p_udpport') || '3478,4379,4380,27000-27100'],
@@ -335,10 +339,10 @@ const rules_type = [
 	{
 		label: _('Inbound'),
 		types: [
-			//['IN-PORT'],
-			//['IN-TYPE'],
+			['IN-PORT'],
+			['IN-TYPE'],
 			//['IN-USER'],
-			//['IN-NAME'],
+			['IN-NAME'],
 			['REMATCH-NAME']
 		]
 	},
@@ -505,17 +509,17 @@ const CBIGridSection = form.GridSection.extend({
 		return loadDefaultLabel.apply(this, arguments);
 	},
 
-	renderSectionAdd(extra_class) {
+	renderSectionAdd(/* ... */) {
 		const prefmt = this.hm_prefmt || '%s';
 		const LC = this.hm_lowcase_only;
 
-		let el = form.GridSection.prototype.renderSectionAdd.call(this, extra_class),
-			nameEl = el.querySelector('.cbi-section-create-name');
+		let node = form.GridSection.prototype.renderSectionAdd.apply(this, arguments),
+			nameEl = node.querySelector('.cbi-section-create-name');
 
 		nameEl.placeholder = _('Specify a ID');
 
 		ui.addValidator(nameEl, 'uciname', true, (v) => {
-			let button = el.querySelector('.cbi-section-create > .cbi-button-add');
+			let button = node.querySelector('.cbi-section-create > .cbi-button-add');
 
 			if (!v) {
 				button.disabled = true;
@@ -535,7 +539,7 @@ const CBIGridSection = form.GridSection.extend({
 			}
 		}, 'blur', 'keyup');
 
-		return el;
+		return node;
 	},
 
 	handleAdd(ev, name) {
@@ -547,11 +551,11 @@ const CBIGridSection = form.GridSection.extend({
 
 const CBIListValue = form.ListValue.extend({
 	renderWidget(/* ... */) {
-		let frameEl = form.ListValue.prototype.renderWidget.apply(this, arguments);
+		let node = form.ListValue.prototype.renderWidget.apply(this, arguments);
 
-		frameEl.querySelector('select').style["min-width"] = '10em';
+		node.querySelector('select').style["min-width"] = '10em';
 
-		return frameEl;
+		return node;
 	}
 });
 
@@ -563,7 +567,7 @@ const CBIDynamicList = form.DynamicList.extend({ // @less_25_12
 		const choices = this.transformChoices();
 		const items = L.toArray(value);
 
-		const widget = new UIDynamicList(items, choices, {
+		const node = new UIDynamicList(items, choices, {
 			id: this.cbid(section_id),
 			sort: this.keylist,
 			allowduplicates: this.allowduplicates,
@@ -574,7 +578,7 @@ const CBIDynamicList = form.DynamicList.extend({ // @less_25_12
 			disabled: (this.readonly != null) ? this.readonly : this.map.readonly
 		});
 
-		return widget.render();
+		return node.render();
 	}
 });
 
@@ -582,11 +586,11 @@ const CBIStaticList = form.DynamicList.extend({
 	__name__: 'CBI.StaticList',
 
 	renderWidget(/* ... */) {
-		let El = (less_25_12 ? CBIDynamicList : form.DynamicList).prototype.renderWidget.apply(this, arguments); // @less_25_12
+		let node = (less_25_12 ? CBIDynamicList : form.DynamicList).prototype.renderWidget.apply(this, arguments); // @less_25_12
 
-		El.querySelector('.add-item ul > li[data-value="-"]')?.remove();
+		node.querySelector('.add-item ul > li[data-value="-"]')?.remove();
 
-		return El;
+		return node;
 	}
 });
 
@@ -611,8 +615,8 @@ const CBIGroupListValue = CBIListValue.extend({
 	__name__: 'CBI.GroupListValue',
 
 	renderWidget(section_id, option_index, cfgvalue) {
-		const frameEl = CBIListValue.prototype.renderWidget.apply(this, arguments);
-		const select = frameEl.querySelector('select');
+		const node = CBIListValue.prototype.renderWidget.apply(this, arguments);
+		const select = node.querySelector('select');
 		const options = Array.from(select.options);
 
 		Object.keys(this.grplist).forEach((label) => {
@@ -624,7 +628,7 @@ const CBIGroupListValue = CBIListValue.extend({
 		});
 
 		select.value = (cfgvalue != null) ? cfgvalue : this.default;
-		return frameEl;
+		return node;
 	},
 
 	value(key, val) {
@@ -645,8 +649,8 @@ const CBIGroupDynamicList = (less_25_12 ? CBIDynamicList : form.DynamicList).ext
 	__name__: 'CBI.GroupDynamicList',
 
 	renderWidget(section_id, option_index, cfgvalue) {
-		const frameEl = (less_25_12 ? CBIDynamicList : form.DynamicList).prototype.renderWidget.apply(this, arguments); // @less_25_12
-		const select = frameEl.querySelector('ul');
+		const node = (less_25_12 ? CBIDynamicList : form.DynamicList).prototype.renderWidget.apply(this, arguments); // @less_25_12
+		const select = node.querySelector('ul');
 		const optLis = Array.from(select.querySelectorAll('li'));
 
 		Object.keys(this.grplist).forEach((label) => {
@@ -663,7 +667,7 @@ const CBIGroupDynamicList = (less_25_12 ? CBIDynamicList : form.DynamicList).ext
 			select.insertBefore(groupLi, firstLi);
 		});
 
-		return frameEl;
+		return node;
 	},
 
 	value: CBIGroupListValue.prototype.value
@@ -673,11 +677,11 @@ const CBIGroupStaticList = CBIGroupDynamicList.extend({
 	__name__: 'CBI.GroupStaticList',
 
 	renderWidget(/* ... */) {
-		let El = CBIGroupDynamicList.prototype.renderWidget.apply(this, arguments);
+		let node = CBIGroupDynamicList.prototype.renderWidget.apply(this, arguments);
 
-		El.querySelector('.add-item ul > li[data-value="-"]')?.remove();
+		node.querySelector('.add-item ul > li[data-value="-"]')?.remove();
 
-		return El;
+		return node;
 	}
 });
 
@@ -695,28 +699,29 @@ const CBIRichMultiValue = form.MultiValue.extend({
 
 const CBITextValue = form.TextValue.extend({
 	renderWidget(/* ... */) {
-		let frameEl = form.TextValue.prototype.renderWidget.apply(this, arguments);
+		let node = form.TextValue.prototype.renderWidget.apply(this, arguments);
 
-		frameEl.querySelector('textarea').style.fontFamily = monospacefonts.join(',');
+		node.querySelector('textarea').style.fontFamily = monospacefonts.join(',');
 
-		return frameEl;
+		return node;
 	}
 });
 
 const CBIGenValue = form.Value.extend({
 	__name__: 'CBI.GenValue',
 
-	renderWidget(/* ... */) {
+	renderWidget(section_id, option_index, cfgvalue) {
 		let node = form.Value.prototype.renderWidget.apply(this, arguments);
 
 		if (!this.password)
 			node.classList.add('control-group');
 
-		(node.querySelector('.control-group') || node).appendChild(E('button', {
-			class: 'cbi-button cbi-button-add',
-			title: _('Generate'),
-			click: ui.createHandlerFn(this, handleGenKey, this.hm_options || this.option)
-		}, [ _('Generate') ]));
+		if (this.section.section) // modalonly
+			(node.querySelector('.control-group') || node).appendChild(E('button', {
+				class: 'cbi-button cbi-button-add',
+				title: _('Generate'),
+				click: ui.createHandlerFn(this, handleGenKey, section_id, this.hm_options || this.option)
+			}, [ _('Generate') ]));
 
 		return node;
 	}
@@ -725,14 +730,15 @@ const CBIGenValue = form.Value.extend({
 const CBIGenText = CBITextValue.extend({
 	__name__: 'CBI.GenText',
 
-	renderWidget(/* ... */) {
+	renderWidget(section_id, option_index, cfgvalue) {
 		let node = CBITextValue.prototype.renderWidget.apply(this, arguments);
 
-		node.appendChild(E('button', {
-			class: 'cbi-button cbi-button-add',
-			title: _('Generate'),
-			click: ui.createHandlerFn(this, handleGenKey, this.hm_options || this.option)
-		}, [ _('Generate') ]));
+		if (this.section.section) // modalonly
+			(node.querySelector('.control-group') || node).appendChild(E('button', {
+				class: 'cbi-button cbi-button-add',
+				title: _('Generate'),
+				click: ui.createHandlerFn(this, handleGenKey, section_id, this.hm_options || this.option)
+			}, [ _('Generate') ]));
 
 		return node;
 	}
@@ -742,18 +748,16 @@ const CBICopyValue = form.Value.extend({
 	__name__: 'CBI.CopyValue',
 
 	readonly: true,
+	editable : false,
 
-	renderWidget(section_id, option_index, cfgvalue) {
-		let node = form.Value.prototype.renderWidget.call(this, section_id, option_index, cfgvalue);
-
-		node.classList.add('control-group');
-
-		node.appendChild(E('button', {
+	renderCopyButton(getValue) {
+		return E('button', {
 			class: 'cbi-button cbi-button-add',
-			click: ui.createHandlerFn(this, async (section_id) => {
+			click: ui.createHandlerFn(this, async () => {
 				try {
-					await navigator.clipboard.writeText(this.formvalue(section_id));
+					await navigator.clipboard.writeText(String(getValue() ?? ''));
 					console.log('Content copied to clipboard!');
+					alert(_('Content copied to clipboard!'));
 				} catch (e) {
 					console.error('Failed to copy: ', e);
 				}
@@ -763,11 +767,38 @@ const CBICopyValue = form.Value.extend({
 				document.execCommand("copy");
 				inputEl.blur();
 				*/
-				return alert(_('Content copied to clipboard!'));
-			}, section_id)
-		}, [ _('Copy') ]));
+			})
+		}, [ _('📋') ]);
+	},
+
+	renderWidget(section_id, option_index, cfgvalue) {
+		const node = form.Value.prototype.renderWidget.apply(this, arguments);
+
+		if (!this.password)
+			node.classList.add('control-group');
+
+		(node.querySelector('.control-group') || node)
+			.appendChild(this.renderCopyButton(() =>
+				this.formvalue(section_id)
+			));
 
 		return node;
+	},
+
+	textvalue(section_id) {
+		const value = this.cfgvalue(section_id) ?? '';
+
+		return E('div', {
+			class: 'control-group'
+		}, [
+			E('input', {
+				type: this.password ? 'password' : 'text',
+				class: this.password ? 'cbi-input-password' : 'cbi-input-text',
+				disabled: this.readonly || null,
+				value: value,
+			}),
+			this.renderCopyButton(() => value)
+		]);
 	}
 });
 
@@ -908,7 +939,7 @@ const CBIHandleImport = baseclass.extend(/** @lends hm.HandleImport.prototype */
 		return uci.save()
 			.then(L.bind(this.map.load, this.map))
 			.then(L.bind(this.map.reset, this.map))
-			.then(L.ui.hideModal)
+			.then(ui.hideModal)
 			.catch(() => {});
 	},
 
@@ -1039,79 +1070,8 @@ const UIDropdown = ui.Dropdown.extend({ // @pr8758_merged
 });
 
 /* Method */
-/* thanks to homeproxy */
 function calcStringMD5(e) {
-	/* Thanks to https://stackoverflow.com/a/41602636 */
-	let h = (a, b) => {
-		let c, d, e, f, g;
-		c = a & 2147483648;
-		d = b & 2147483648;
-		e = a & 1073741824;
-		f = b & 1073741824;
-		g = (a & 1073741823) + (b & 1073741823);
-		return e & f ? g ^ 2147483648 ^ c ^ d : e | f ? g & 1073741824 ? g ^ 3221225472 ^ c ^ d : g ^ 1073741824 ^ c ^ d : g ^ c ^ d;
-	}, k = (a, b, c, d, e, f, g) => h((a = h(a, h(h(b & c | ~b & d, e), g))) << f | a >>> 32 - f, b),
-	l = (a, b, c, d, e, f, g) => h((a = h(a, h(h(b & d | c & ~d, e), g))) << f | a >>> 32 - f, b),
-	m = (a, b, c, d, e, f, g) => h((a = h(a, h(h(b ^ c ^ d, e), g))) << f | a >>> 32 - f, b),
-	n = (a, b, c, d, e, f, g) => h((a = h(a, h(h(c ^ (b | ~d), e), g))) << f | a >>> 32 - f, b),
-	p = a => { let b = '', d = ''; for (let c = 0; c <= 3; c++) d = a >>> 8 * c & 255, d = '0' + d.toString(16), b += d.substr(d.length - 2, 2); return b; };
-
-	let f = [], q, r, s, t, a, b, c, d;
-	e = (() => {
-		e = e.replace(/\r\n/g, '\n');
-		let b = '';
-		for (let d = 0; d < e.length; d++) {
-			let c = e.charCodeAt(d);
-			b += c < 128 ? String.fromCharCode(c) : c < 2048 ? String.fromCharCode(c >> 6 | 192) + String.fromCharCode(c & 63 | 128) :
-				String.fromCharCode(c >> 12 | 224) + String.fromCharCode(c >> 6 & 63 | 128) + String.fromCharCode(c & 63 | 128);
-		}
-		return b;
-	})();
-	f = (() => {
-		let c = e.length, a = c + 8, d = 16 * ((a - a % 64) / 64 + 1), b = Array(d - 1), f = 0, g = 0;
-		for (; g < c;) a = (g - g % 4) / 4, f = g % 4 * 8, b[a] |= e.charCodeAt(g) << f, g++;
-		a = (g - g % 4) / 4, b[a] |= 128 << g % 4 * 8, b[d - 2] = c << 3, b[d - 1] = c >>> 29;
-		return b;
-	})();
-
-	a = 1732584193, b = 4023233417, c = 2562383102, d = 271733878;
-	for (e = 0; e < f.length; e += 16) {
-		q = a, r = b, s = c, t = d;
-		a = k(a, b, c, d, f[e +  0],  7, 3614090360), d = k(d, a, b, c, f[e +  1], 12, 3905402710),
-		c = k(c, d, a, b, f[e +  2], 17,  606105819), b = k(b, c, d, a, f[e +  3], 22, 3250441966),
-		a = k(a, b, c, d, f[e +  4],  7, 4118548399), d = k(d, a, b, c, f[e +  5], 12, 1200080426),
-		c = k(c, d, a, b, f[e +  6], 17, 2821735955), b = k(b, c, d, a, f[e +  7], 22, 4249261313),
-		a = k(a, b, c, d, f[e +  8],  7, 1770035416), d = k(d, a, b, c, f[e +  9], 12, 2336552879),
-		c = k(c, d, a, b, f[e + 10], 17, 4294925233), b = k(b, c, d, a, f[e + 11], 22, 2304563134),
-		a = k(a, b, c, d, f[e + 12],  7, 1804603682), d = k(d, a, b, c, f[e + 13], 12, 4254626195),
-		c = k(c, d, a, b, f[e + 14], 17, 2792965006), b = k(b, c, d, a, f[e + 15], 22, 1236535329),
-		a = l(a, b, c, d, f[e +  1],  5, 4129170786), d = l(d, a, b, c, f[e +  6],  9, 3225465664),
-		c = l(c, d, a, b, f[e + 11], 14,  643717713), b = l(b, c, d, a, f[e +  0], 20, 3921069994),
-		a = l(a, b, c, d, f[e +  5],  5, 3593408605), d = l(d, a, b, c, f[e + 10],  9,   38016083),
-		c = l(c, d, a, b, f[e + 15], 14, 3634488961), b = l(b, c, d, a, f[e +  4], 20, 3889429448),
-		a = l(a, b, c, d, f[e +  9],  5,  568446438), d = l(d, a, b, c, f[e + 14],  9, 3275163606),
-		c = l(c, d, a, b, f[e +  3], 14, 4107603335), b = l(b, c, d, a, f[e +  8], 20, 1163531501),
-		a = l(a, b, c, d, f[e + 13],  5, 2850285829), d = l(d, a, b, c, f[e +  2],  9, 4243563512),
-		c = l(c, d, a, b, f[e +  7], 14, 1735328473), b = l(b, c, d, a, f[e + 12], 20, 2368359562),
-		a = m(a, b, c, d, f[e +  5],  4, 4294588738), d = m(d, a, b, c, f[e +  8], 11, 2272392833),
-		c = m(c, d, a, b, f[e + 11], 16, 1839030562), b = m(b, c, d, a, f[e + 14], 23, 4259657740),
-		a = m(a, b, c, d, f[e +  1],  4, 2763975236), d = m(d, a, b, c, f[e +  4], 11, 1272893353),
-		c = m(c, d, a, b, f[e +  7], 16, 4139469664), b = m(b, c, d, a, f[e + 10], 23, 3200236656),
-		a = m(a, b, c, d, f[e + 13],  4,  681279174), d = m(d, a, b, c, f[e +  0], 11, 3936430074),
-		c = m(c, d, a, b, f[e +  3], 16, 3572445317), b = m(b, c, d, a, f[e +  6], 23,   76029189),
-		a = m(a, b, c, d, f[e +  9],  4, 3654602809), d = m(d, a, b, c, f[e + 12], 11, 3873151461),
-		c = m(c, d, a, b, f[e + 15], 16,  530742520), b = m(b, c, d, a, f[e +  2], 23, 3299628645),
-		a = n(a, b, c, d, f[e +  0],  6, 4096336452), d = n(d, a, b, c, f[e +  7], 10, 1126891415),
-		c = n(c, d, a, b, f[e + 14], 15, 2878612391), b = n(b, c, d, a, f[e +  5], 21, 4237533241),
-		a = n(a, b, c, d, f[e + 12],  6, 1700485571), d = n(d, a, b, c, f[e +  3], 10, 2399980690),
-		c = n(c, d, a, b, f[e + 10], 15, 4293915773), b = n(b, c, d, a, f[e +  1], 21, 2240044497),
-		a = n(a, b, c, d, f[e +  8],  6, 1873313359), d = n(d, a, b, c, f[e + 15], 10, 4264355552),
-		c = n(c, d, a, b, f[e +  6], 15, 2734768916), b = n(b, c, d, a, f[e + 13], 21, 1309151649),
-		a = n(a, b, c, d, f[e +  4],  6, 4149444226), d = n(d, a, b, c, f[e + 11], 10, 3174756917),
-		c = n(c, d, a, b, f[e +  2], 15,  718787259), b = n(b, c, d, a, f[e +  9], 21, 3951481745),
-		a = h(a, q), b = h(b, r), c = h(c, s), d = h(d, t);
-	}
-	return (p(a) + p(b) + p(c) + p(d)).toLowerCase();
+	return md5(e);
 }
 
 /* Thanks to luci-app-ssr-plus */
@@ -1170,7 +1130,7 @@ function encodeBase64(input) {
  * Unzip Gzip data
  * @param {string|Array|ArrayBuffer|Uint8Array} input - Input data (Base64 string or binary object)
  * @param {boolean} asText - Return a string? (true: text, false: arrayBuffer)
- * @returns {Promise<string|Uint8Array>}
+ * @returns {Promise} string|Uint8Array
  */
 async function decompressGzip(input, asText = false) {
 	if (isEmpty(input))
@@ -1376,7 +1336,7 @@ function loadModalTitle(title, addtitle, section_id) {
 	return label ? title + ' » ' + label : addtitle;
 }
 
-function loadLabel(preadds, section_id) {
+function loadChoices(preadds, section_id) {
 	delete this.keylist;
 	delete this.vallist;
 
@@ -1386,11 +1346,12 @@ function loadLabel(preadds, section_id) {
 	return this.super('load', section_id);
 }
 
-function loadLabelValues(uciconfig, sectiontype, options = {}) {
+function loadChoicesGetMap(uciconfig, sectiontype, options = {}) {
 	const values = [];
 
 	switch (sectiontype) {
 		case 'proxy_group':
+		case 'inbound':
 		case 'node':
 		case 'provider':
 			uci.sections(uciconfig, sectiontype, (res) => {
@@ -1440,7 +1401,7 @@ function loadLabelValues(uciconfig, sectiontype, options = {}) {
 	return values;
 }
 
-function renderStatus(ElId, isRunning, instance, noGlobal) {
+function renderStatus(elemId, isRunning, instance, noGlobal) {
 	const visible = isRunning && (isRunning.http || isRunning.https);
 
 	return E([
@@ -1448,7 +1409,7 @@ function renderStatus(ElId, isRunning, instance, noGlobal) {
 			class: 'cbi-button cbi-button-apply' + (noGlobal ? ' hidden' : ''),
 			click: ui.createHandlerFn(this, handleReload, instance)
 		}, [ _('Reload') ]),
-		updateStatus(E('span', { id: ElId, style: 'border: unset; font-style: italic; font-weight: bold' }), isRunning ? true : false),
+		updateStatus(E('span', { id: elemId, style: 'border: unset; font-style: italic; font-weight: bold' }), isRunning ? true : false),
 		E('a', {
 			class: 'cbi-button cbi-button-apply %s'.format(visible ? '' : 'hidden'),
 			href: visible ? getDashURL(isRunning) : '',
@@ -1457,24 +1418,24 @@ function renderStatus(ElId, isRunning, instance, noGlobal) {
 		}, [ _('Open Dashboard') ])
 	]);
 }
-function updateStatus(El, isRunning, instance, noGlobal) {
-	if (El) {
-		El.style.color = isRunning ? 'green' : 'red';
-		El.innerHTML = '&ensp;%s%s&ensp;'.format(noGlobal ? instance + ' ' : '', isRunning ? _('Running') : _('Not Running'));
+function updateStatus(node, isRunning, instance, noGlobal) {
+	if (node) {
+		node.style.color = isRunning ? 'green' : 'red';
+		node.innerHTML = '&ensp;%s%s&ensp;'.format(noGlobal ? instance + ' ' : '', isRunning ? _('Running') : _('Not Running'));
 		/* Dashboard button */
-		if (El.nextSibling?.localName === 'a')
+		if (node.nextSibling?.localName === 'a')
 			getClashAPI(instance).then((res) => {
 				let visible = isRunning && (res.http || res.https);
 				if (visible) {
-					El.nextSibling.classList.remove('hidden');
+					node.nextSibling.classList.remove('hidden');
 				} else
-					El.nextSibling.classList.add('hidden');
+					node.nextSibling.classList.add('hidden');
 
-				El.nextSibling.href = visible ? getDashURL(Object.assign(res, isRunning)) : '';
+				node.nextSibling.href = visible ? getDashURL(Object.assign(res, isRunning)) : '';
 			});
 	}
 
-	return El;
+	return node;
 }
 function getDashURL(isRunning) {
 	const tls = isRunning.https ? 's' : '';
@@ -1487,13 +1448,91 @@ function getDashURL(isRunning) {
 		String.format(dashrepos_urlparams[repo] || '', host, port, secret)
 }
 
+function renderHy2Realm(s, uciconfig) {
+	let o;
+
+	o = s.taboption('field_general', form.Flag, 'hysteria2_realm', _('Realm'));
+	o.default = o.disabled;
+	o.depends('type', 'hysteria2');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_server_url', _('Rendezvous server'));
+	o.placeholder = 'https://realm.hy2.io';
+	o.rmempty = false;
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_token', _('Pre-shared key of rendezvous server'));
+	o.placeholder = 'public';
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_id', _('Realm ID'));
+	o.placeholder = 'my-cabin-1f3a8c2e9b';
+	o.rmempty = false;
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.DynamicList, 'hysteria2_realm_stun_servers', _('STUN servers'));
+	o.datatype = 'hostport';
+	o.default = ['stun.nextcloud.com:3478','stun.sip.us:3478','global.stun.twilio.com:3478'];
+	o.rmempty = false;
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	// 下面支持填写针对server-url的TLS配置(sni, skip-cert-verify, name-cert-verify, fingerprint, certificate, private-key, alpn)
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_sni', _('TLS SNI'),
+		_('Hostname that the client attempts to connect to at the start of the TLS handshake process.'));
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.DynamicList, 'hysteria2_realm_alpn', _('TLS ALPN'),
+		_('List of supported application level protocols, in order of preference.'));
+	o.default = ['h2', 'http/1.1'];
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_fingerprint', _('Cert fingerprint'),
+		_('Certificate fingerprint. Used to implement SSL Pinning and prevent MitM.'));
+	o.validate = validateSha256Key || hm.validateSha256Key;
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_name_cert_verify', _('Override cert DNSName'),
+		_('Used to verify the hostname on the returned certificates.'));
+	o.datatype = 'hostname';
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Flag, 'hysteria2_realm_skip_cert_verify', _('Skip cert verify'),
+		_('Donot verifying server certificate.') +
+		'<br/>' +
+		_('This is <strong>DANGEROUS</strong>, your traffic is almost like <strong>PLAIN TEXT</strong>! Use at your own risk!'));
+	o.default = o.disabled;
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_cert_path', _('Certificate path') + _(' (mTLS)'),
+		_('The %s public key, in PEM format.').format(_('Client')));
+	o.value('/etc/fchomo/certs/client_publickey.pem');
+	o.depends('hysteria2_realm', '1');
+	o.modalonly = true;
+
+	o = s.taboption('field_hysteria2_realm', form.Value, 'hysteria2_realm_key_path', _('Key path') + _(' (mTLS)'),
+		_('The %s private key, in PEM format.').format(_('Client')));
+	o.value('/etc/fchomo/certs/client_privatekey.pem');
+	o.depends({hysteria2_realm: '1', hysteria2_realm_cert_path: /.+/});
+	o.modalonly = true;
+}
+
 function renderResDownload(section_id) {
 	const section_type = this.section.sectiontype;
 	const type = uci.get(this.config, section_id, 'type');
 	const url = uci.get(this.config, section_id, 'url');
 	const header = uci.get(this.config, section_id, 'header');
 
-	let El = E([
+	let node = E([
 		E('button', {
 			class: 'cbi-button cbi-button-add',
 			disabled: (type !== 'http') || null,
@@ -1512,14 +1551,14 @@ function renderResDownload(section_id) {
 		}, [ _('🡇') ]) //🗘
 	]);
 
-	return El;
+	return node;
 }
 
 function renderResLink(section_id) {
 	const section_type = this.section.sectiontype;
 	const type = uci.get(this.config, section_id, 'type');
 
-	let El = E([
+	let node = E([
 		E('span', {
 			title: this.readonly ? this.readonly : null
 		}, [
@@ -1534,11 +1573,10 @@ function renderResLink(section_id) {
 		])
 	]);
 
-	return El;
+	return node;
 }
 
-function handleGenKey(option) {
-	const section_id = this.section.section;
+function handleGenKey(section_id, option) {
 	const type = this.section.getOption('type')?.formvalue(section_id);
 	const widget = L.bind(function(option) {
 		return this.map.findElement('id', 'widget.' + this.cbid(section_id).replace(/\.[^\.]+$/, '.') + option);
@@ -1798,10 +1836,20 @@ function validateHexstr(length, section_id, value) {
 
 function validateBase64Key(length, section_id, value) {
 	/* Thanks to luci-proto-wireguard */
-	if (value)
+	if (value) {
 		if (value.length !== length || !value.match(/^(?:[A-Za-z0-9+\/]{4})*(?:[A-Za-z0-9+\/]{2}==|[A-Za-z0-9+\/]{3}=)?$/) || value[length-1] !== '=')
 			return _('Expecting: %s').format(_('valid base64 key with %d characters').format(length));
+	} else if (this.rmempty === false || (this.optional ?? true) !== false)
+		return _('Expecting: %s').format(_('non-empty value'));
 
+	return true;
+}
+
+function validateSha256Key(section_id, value) {
+	if (!value)
+		return true;
+	if (!((value.length === 64) && (value.match(/^[0-9a-fA-F]+$/))))
+		return _('Expecting: %s').format(_('valid SHA256 string with %d characters').format(64));
 	return true;
 }
 
@@ -2082,36 +2130,37 @@ return baseclass.extend({
 	// load
 	loadDefaultLabel,
 	loadModalTitle,
-	loadLabel,
-	loadLabelValues,
+	loadChoices,
+	loadChoicesGetMap,
 	// render
 	renderStatus,
 	updateStatus,
 	getDashURL,
+	renderHy2Realm,
 	renderResDownload,
 	renderResLink,
 	handleGenKey,
 	handleReload,
 	handleRemoveIdles,
-	textvalue2Value,
+	textvalue2Value,  // this
 	// validate
 	validateAuth,
 	validateAuthUsername,
 	validateAuthPassword,
-	validateCommonPort,
+	validateCommonPort,  // this
 	validateBytesize,
 	validateTimeDuration,
 	validateJson,
 	validateUUID,
 	validateUrl,
-	// validate with bind this
 	validateHexstr,
-	validateBase64Key,
-	validateMTLSClientAuth,
-	validatePresetIDs,
-	validateShadowsocksPassword,
+	validateBase64Key,  // this
+	validateSha256Key,
+	validateMTLSClientAuth,  // this
+	validatePresetIDs,  // this
+	validateShadowsocksPassword,  // this
 	validateSudokuCustomTable,
-	validateUniqueValue,
+	validateUniqueValue,  // this
 	// file operations
 	lsDir,
 	readFile,

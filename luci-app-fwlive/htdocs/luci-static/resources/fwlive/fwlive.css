@@ -290,6 +290,7 @@
 .fwlive-map[data-view="simple"] col.fwlive-col-iface { width: 5.5rem; }
 .fwlive-map[data-view="simple"] col.fwlive-col-proto { width: 4rem; }
 .fwlive-map[data-view="simple"] col.fwlive-col-rule { width: 12rem; }
+.fwlive-map[data-view="simple"] col.fwlive-col-flow { width: 320px; }
 .fwlive-map[data-view="detailed"] .fwlive-scroll #fwlive-table {
 	width: max-content;
 	min-width: 100%;
@@ -360,6 +361,9 @@
 	font-weight: 500;
 }
 .fwlive-rule-link:hover { text-decoration: underline; }
+.fwlive-rule-target {
+	opacity: 0.65;
+}
 .fwlive-iface-badge {
 	display: inline-block;
 	padding: 1px 6px;
@@ -710,6 +714,8 @@
 	background: color-mix(in srgb, var(--warn-color-high) 10%, transparent);
 }
 .fwlive-map[data-view="simple"] #fwlive-msg-group { display: none; }
+.fwlive-map[data-view="simple"] label[for="fwlive-fetch-mode"],
+.fwlive-map[data-view="simple"] label[for="fwlive-manual-lines"] { display: none; }
 @media (max-width: 850px) {
 	.fwlive-title-status {
 		flex-basis: 100%;

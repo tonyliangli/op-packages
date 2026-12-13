@@ -3,11 +3,14 @@
 		"description": "Grant access to ipsec configuration",
 		"read": {
 			"ubus": {
-				"service": [ "list" ]
+				"ipsec-vpnd": [ "sessions", "deps", "status" ]
 			},
 			"uci": [ "ipsec-vpnd" ]
 		},
 		"write": {
+			"ubus": {
+				"ipsec-vpnd": [ "apply", "clear_history" ]
+			},
 			"uci": [ "ipsec-vpnd" ]
 		}
 	}

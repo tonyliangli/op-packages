@@ -6,9 +6,13 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI Mail Configuration
-LUCI_DEPENDS:=+msmtp-mta
+LUCI_DEPENDS:=+msmtp-mta +luci-compat
 
 PKG_LICENSE:=GPLv3
+
+define Package/luci-app-mail/conffiles
+/etc/config/mail
+endef
 
 #include $(TOPDIR)/feeds/luci/luci.mk
 include $(TOPDIR)/feeds/luci/luci.mk

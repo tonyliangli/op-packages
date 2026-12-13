@@ -20,7 +20,7 @@
      wps     the device name the station sends in its WPS element
      vendor  manufacturer from the OUI of a globally unique MAC
      private "Private device" for a locally administered MAC
-     mac     "Device" as the last resort
+     mac     "Unknown device" as the last resort
 
    Pure functions; names are untrusted and only ever rendered as text. */
 
@@ -28,6 +28,14 @@ var NAME_MAX = 48;
 /* client sections read from /etc/config/vantage; the rpcd plugin refuses
    to store more */
 var ALIAS_MAX = 512;
+/* quiet sections (#110: a station whose weak signal stays out of the
+   warnings), likewise */
+var QUIET_MAX = 512;
+/* port sections (a name for what a port leads to); a board has far
+   fewer ports, and the rpcd plugin refuses to store more */
+var PORT_MAX = 64;
+/* a network device's name, of the kernel's length, as the plugin takes one */
+var PORT_DEV = /^[A-Za-z0-9_.-]{1,15}$/;
 
 /* C0 (incl. tab, CR, LF), DEL and C1 controls */
 var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -39,12 +47,15 @@ var LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(^|[^\ud800-\udbff])[\u
 var SPACES = /[\u0020\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+/g;
 
 var SOURCES = {
-	alias: _('Alias'), dns: _('DNS'), mdns: _('mDNS'), dhcp: _('DHCP'), wps: _('WPS'),
+	alias: _('Alias', 'vantage'), dns: _('DNS'), mdns: _('mDNS'), dhcp: _('DHCP'), wps: _('WPS'),
 	vendor: _('Vendor'), 'private': _('Private'), mac: _('MAC')
 };
 
 /* device icons the user can pick; also guessed from names */
 var ICONS = [ 'phone', 'laptop', 'tablet', 'desktop', 'tv', 'speaker', 'printer', 'camera', 'console', 'watch', 'iot', 'router', 'device' ];
+
+/* a port's: an access point's, which draws its box as a paired one's, or a station's */
+var PORT_ICONS = [ 'ap' ].concat(ICONS);
 
 var GUESS = [
 	[ /\b(print|printer|envy|officejet|deskjet|laserjet|pixma|ecotank|mfc-|hl-|brother|epson|canon)/i, 'printer' ],
@@ -66,8 +77,11 @@ function str(v) { return typeof v === 'string' ? v : ''; }
 return baseclass.extend({
 	NAME_MAX: NAME_MAX,
 	ALIAS_MAX: ALIAS_MAX,
+	QUIET_MAX: QUIET_MAX,
+	PORT_MAX: PORT_MAX,
 	SOURCES: SOURCES,
 	ICONS: ICONS,
+	PORT_ICONS: PORT_ICONS,
 
 	/* '02-00-5E-00-53-0F' / '0200.5e00.530f' / '02005e00530f' ->
 	   '02:00:5e:00:53:0f' (one separator throughout), else null */
@@ -165,6 +179,11 @@ return baseclass.extend({
 
 	validIcon: function(icon) { return ICONS.indexOf(icon) >= 0 ? icon : null; },
 
+	validPortIcon: function(icon) { return PORT_ICONS.indexOf(icon) >= 0 ? icon : null; },
+
+	/* whether dev can be a port section's device */
+	validPortDev: function(dev) { return typeof dev === 'string' && PORT_DEV.test(dev); },
+
 	guessIcon: function(name) {
 		var n = str(name);
 		for (var i = 0; i < GUESS.length; i++) if (GUESS[i][0].test(n)) return GUESS[i][1];
@@ -181,6 +200,35 @@ return baseclass.extend({
 			var mac = self.normMac(s.mac), v = self.validateAlias(s.name);
 			if (!mac || out[mac] || !v.ok || !v.value) return;
 			out[mac] = { sid: str(s['.name']), name: v.value, icon: self.validIcon(s.icon) };
+		});
+		return out;
+	},
+
+	/* port sections of /etc/config/vantage -> { dev: { name, icon } }: the
+	   user's name for what a port leads to (an access point that can't be
+	   paired, a switch), checked as a station's name is, and an icon of a
+	   station's or 'ap'; the first section for a device wins, past
+	   PORT_MAX are ignored */
+	portMap: function(sections) {
+		var out = Object.create(null), self = this, n = 0;
+		(Array.isArray(sections) ? sections : []).forEach(function(s) {
+			if (!s || s['.type'] !== 'port' || ++n > PORT_MAX) return;
+			var dev = str(s.device), v = self.validateAlias(s.name);
+			if (!PORT_DEV.test(dev) || out[dev] || !v.ok || !v.value) return;
+			out[dev] = { name: v.value, icon: self.validPortIcon(s.icon) };
+		});
+		return out;
+	},
+
+	/* quiet sections of /etc/config/vantage -> { mac: true }, the stations
+	   whose weak signal the dashboard leaves out of its warnings; past
+	   QUIET_MAX are ignored */
+	quietSet: function(sections) {
+		var out = Object.create(null), self = this, n = 0;
+		(Array.isArray(sections) ? sections : []).forEach(function(s) {
+			if (!s || s['.type'] !== 'quiet' || ++n > QUIET_MAX) return;
+			var mac = self.normMac(s.mac);
+			if (mac) out[mac] = true;
 		});
 		return out;
 	},
@@ -236,9 +284,14 @@ return baseclass.extend({
 	},
 
 	/* Resolve the display name of one station.
-	   s: { mac, alias: { name, icon }, ips: [..], rdns: { ip: name },
-	        mdns: { ip: name }, hint: { name }, wps, vendor }
-	   -> { name, source, sourceLabel, icon, secondary, isPrivate } */
+	   s: { mac, alias: { name, icon }, ips: [..],
+	        rdns: { ip: { name, mac } }, mdns: { ip: name }, hint: { name },
+	        wps, vendor }
+	   -> { name, plain, source, sourceLabel, icon, secondary, isPrivate }
+	   Without a name (vendor, private, mac) name is the one-line label,
+	   which carries the MAC's last two octets ("Private device 53:0F"),
+	   and plain the same without them, for where the MAC sits beside
+	   it; otherwise both are the name. */
 	resolve: function(s) {
 		s = s || {};
 		var self = this, mac = this.normMac(s.mac) || str(s.mac);
@@ -254,23 +307,38 @@ return baseclass.extend({
 			return null;
 		}
 
+		/* a reverse DNS answer is its holder's, the client that had the
+		   address when it was asked: another client has it now and
+		   would read as the last one */
+		function fromRdns(map) {
+			if (!map) return null;
+			for (var i = 0; i < ips.length; i++) {
+				var e = Object.prototype.hasOwnProperty.call(map, ips[i]) ? map[ips[i]] : null;
+				var n = (e && e.mac === mac) ? self.cleanHostname(e.name) : null;
+				if (n) return n;
+			}
+			return null;
+		}
+
 		var alias = s.alias && this.validateAlias(s.alias.name);
 		if (alias && alias.ok && alias.value) { name = alias.value; source = 'alias'; }
-		if (!name && (name = fromIps(s.rdns))) source = 'dns';
+		if (!name && (name = fromRdns(s.rdns))) source = 'dns';
 		if (!name && s.hint && (name = this.cleanHostname(s.hint.name))) source = 'dhcp';
 		if (!name && (name = fromIps(s.mdns))) source = 'mdns';
 		if (!name && s.wps && (name = fmt.safeText(str(s.wps).trim(), NAME_MAX) || null)) source = 'wps';
 
-		var tail = fmt.macTail(mac);
+		var plain = name, tail = fmt.macTail(mac);
 		if (!name) {
-			if (priv) { name = _('Private device') + ' · ' + tail; source = 'private'; }
-			else if (s.vendor) { name = _('%s device').format(fmt.safeText(s.vendor, 32)) + ' · ' + tail; source = 'vendor'; }
-			else { name = _('Device') + ' · ' + tail; source = 'mac'; }
+			if (priv) { plain = _('Private device'); source = 'private'; }
+			else if (s.vendor) { plain = _('%s device').format(fmt.safeText(s.vendor, 32)); source = 'vendor'; }
+			else { plain = _('Unknown device', 'vantage'); source = 'mac'; }
+			name = tail ? plain + ' ' + tail : plain;
 		}
 
 		var icon = (s.alias && this.validIcon(s.alias.icon)) || this.guessIcon(source === 'vendor' ? s.vendor : name) || 'device';
 		return {
 			name: name,
+			plain: plain,
 			source: source,
 			sourceLabel: SOURCES[source],
 			icon: icon,

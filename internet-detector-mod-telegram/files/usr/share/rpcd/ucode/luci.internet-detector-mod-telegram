@@ -39,7 +39,7 @@ function httpRequest(url, proxyType, proxyHost, proxyPort, proxyUser, proxyPassw
 			proxyAuthString);
 	}
 	const curl = sprintf(
-		'%s%s%s --connect-timeout %s %s "%s"; printf "\n$?";',
+		'%s%s%s --max-time %s %s "%s"; printf "\n$?";',
 		curlExec,
 		ifaceString,
 		proxyString,
@@ -57,7 +57,7 @@ function httpRequest(url, proxyType, proxyHost, proxyPort, proxyUser, proxyPassw
 			if(length(r) > 0) {
 				retCode = r[0];
 			}
-			data = replace(data, retCodeRegexp, '');
+			data = trim(replace(data, retCodeRegexp, ''));
 		}
 	}
 	return { retCode, data };

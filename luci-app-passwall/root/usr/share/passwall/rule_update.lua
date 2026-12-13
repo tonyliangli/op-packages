@@ -7,6 +7,34 @@ local jsonc = api.jsonc
 local fs = api.fs
 local uci, uci_get, uci_set, uci_del, uci_foreach, uci_save = api.uci, api.uci_get_c, api.uci_set_c, api.uci_del_c, api.uci_foreach_c, api.uci_save_c
 
+-- [[ 逻辑锁 Start ]] --
+-- Both update scripts use the same lockf lock; the kernel releases it on exit.
+local update_lock = api.nixio.open(api.LOCK_PREFIX .. "_sub_rule.lock", api.nixio.open_flags("rdwr", "creat"))
+if not update_lock then
+	api.log("无法打开订阅/规则更新锁，退出。")
+	os.exit(1)
+end
+-- Scheduled updates wait for the lock; manual requests may skip a busy lock.
+if not update_lock:lock("tlock") then
+	if arg[3] ~= "cron" and arg[3] ~= "auto_sync" then
+		api.log("订阅或规则更新正在运行，本次请求跳过。")
+		os.exit(0)
+	end
+	local running = ({s = "订阅", r = "规则更新"})[update_lock:read(1)] or "订阅/规则更新"
+	update_lock:seek(0)
+	api.log("[" .. running .. "]实例正在运行，[规则更新]进入队列等待...")
+	if not update_lock:lock("lock") then
+		api.log("无法取得更新锁，计划任务失败。")
+		os.exit(1)
+	end
+end
+-- Record the running task in the same file: s = subscription, r = rule update.
+update_lock:write("r")
+update_lock:seek(0)
+api.uci:revert(api.c_config)
+math.randomseed(os.time() + math.floor(os.clock() * 1000))
+-- [[ 逻辑锁 End ]] --
+
 local arg1 = arg[1]
 local arg2 = arg[2]
 local arg3 = arg[3]
@@ -23,31 +51,70 @@ local geosite_update = "0"
 
 local excluded_domain = {"apple.com","sina.cn","sina.com.cn","baidu.com","byr.cn","jlike.com","weibo.com","zhongsou.com","youdao.com","sogou.com","so.com","soso.com","aliyun.com","taobao.com","jd.com","qq.com","bing.com"}
 
-local gfwlist_url = uci_get("@global_rules[0]", "gfwlist_url") or {"https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/gfw.txt"}
+local gfwlist_url = uci_get("@global_rules[0]", "gfwlist_url") or {"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/gfw.txt"}
 local chnroute_url = uci_get("@global_rules[0]", "chnroute_url") or {"https://ispip.clang.cn/all_cn.txt"}
 local chnroute6_url = uci_get("@global_rules[0]", "chnroute6_url") or {"https://ispip.clang.cn/all_cn_ipv6.txt"}
-local chnlist_url = uci_get("@global_rules[0]", "chnlist_url") or {"https://fastly.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/accelerated-domains.china.conf","https://fastly.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/apple.china.conf","https://fastly.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/google.china.conf"}
+local chnlist_url = uci_get("@global_rules[0]", "chnlist_url") or {"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/china-list.txt","https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/apple-cn.txt"}
 local geoip_url = uci_get("@global_rules[0]", "geoip_url") or "https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip.dat"
 local geosite_url = uci_get("@global_rules[0]", "geosite_url") or "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
 local asset_location = uci_get("@global_rules[0]", "v2ray_location_asset") or "/usr/share/v2ray/"
-local geo2rule = uci_get("@global_rules[0]", "geo2rule") or "0"
-local geoip_update_ok, geosite_update_ok = false, false
+local gh_proxy_url = uci_get("@global_rules[0]", "gh_proxy_url") or ""
+if gh_proxy_url ~= "" and gh_proxy_url:sub(-1) ~= "/" then
+	gh_proxy_url = gh_proxy_url .. "/"
+end
 asset_location = asset_location:match("/$") and asset_location or (asset_location .. "/")
 local backup_path = "/tmp/bak_v2ray/"
-local rollback = false
+local is_auto_sync = (arg3 == "auto_sync")
+local boot_socks = api.trim(os.getenv("PASSWALL_BOOT_SOCKS") or "")
+local has_xray = api.finded_com("xray") ~= nil
+
+local is_manual_session = (arg3 == "manual")
+local rule_manual_log = api.CACHE_PATH .. "/rule_manual.log"
+local rule_manual_state = api.CACHE_PATH .. "/rule_manual.state"
+local rule_had_error = false
+local rule_had_warn = false
+
+local function write_rule_state(st)
+	if is_manual_session then
+		fs.mkdirr(api.CACHE_PATH)
+		fs.writefile(rule_manual_state, st .. "|" .. tostring(os.time()))
+	end
+end
+
+local function append_rule_log(msg)
+	if is_manual_session then
+		fs.mkdirr(api.CACHE_PATH)
+		local f = io.open(rule_manual_log, "a")
+		if f then
+			f:write(os.date("%Y-%m-%d %H:%M:%S: ") .. tostring(msg) .. "\n")
+			f:close()
+		end
+	end
+end
+
+if is_manual_session then
+	write_rule_state("running")
+end
 
 if arg3 == "cron" then
 	arg2 = nil
-elseif arg3 == "rollback" then
-	rollback, geoip_update_ok, geosite_update_ok = true, true, true
 end
 
 local log = function(...)
+	local msg = table.concat({...}, " ")
+	if msg:find("发生错误") or msg:find("失败") or msg:find("异常") then
+		rule_had_error = true
+	elseif msg:find("跳过") or msg:find("警告") then
+		rule_had_warn = true
+	end
+	if is_manual_session then
+		append_rule_log(msg)
+	end
 	if arg1 then
 		if arg1 == "log" then
 			api.log(...)
 		elseif arg1 == "print" then
-			local result = os.date("%Y-%m-%d %H:%M:%S: ") .. table.concat({...}, " ")
+			local result = os.date("%Y-%m-%d %H:%M:%S: ") .. msg
 			print(result)
 		end
 	end
@@ -97,11 +164,15 @@ end
 local function curl(url, file)
 	local http_code = 0
 	local header_str = ""
+	local host = url:match("^https?://([^/:?#]+)")
+	local use_gh_proxy = gh_proxy_url ~= "" and host and (host:lower() == "github.com" or host:lower() == "raw.githubusercontent.com")
+	local is_gh_host = host and (host:lower() == "github.com" or host:lower() == "raw.githubusercontent.com")
+	local proxy_running = (boot_socks ~= "") or (api.get_cache_var("ENABLED_DEFAULT_ACL") == "1") or ((api.get_cache_var("GLOBAL_SOCKS_server") or "") ~= "")
 	local args = {
 		"-fskL",
-		"--retry 3",
-		"--connect-timeout 3",
-		"--max-time 300",
+		is_auto_sync and "--retry 1" or "--retry 3",
+		is_auto_sync and "--connect-timeout 4" or "--connect-timeout 3",
+		is_auto_sync and "--max-time 120" or "--max-time 300",
 		"--speed-limit 51200 --speed-time 15",
 		"-H 'Accept: */*'",
 		'-A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"',
@@ -111,7 +182,39 @@ local function curl(url, file)
 	if file then
 		args[#args + 1] = "-o " .. file
 	end
-	local return_code, result = api.curl_auto(url, nil, args)
+	local return_code, result
+	local function curl_via_boot_socks(target_url)
+		local p_args = api.clone(args)
+		p_args[#p_args + 1] = "-x socks5h://" .. boot_socks
+		return api.curl_base(target_url, nil, p_args)
+	end
+	if boot_socks ~= "" and not use_gh_proxy then
+		return_code, result = curl_via_boot_socks(url)
+		if not return_code or return_code ~= 0 then
+			if file then api.remove(file) end
+			return_code, result = api.curl_auto(url, nil, args)
+		end
+	elseif use_gh_proxy and not proxy_running then
+		return_code, result = api.curl_direct(gh_proxy_url .. url, nil, args)
+	elseif use_gh_proxy then
+		return_code, result = api.curl_direct(gh_proxy_url .. url, nil, args)
+		if (not return_code or return_code ~= 0) and boot_socks ~= "" then
+			if file then api.remove(file) end
+			return_code, result = curl_via_boot_socks(url)
+		end
+	else
+		return_code, result = api.curl_auto(url, nil, args)
+	end
+	if (not return_code or return_code ~= 0) and not proxy_running and is_gh_host and not use_gh_proxy then
+		local ok_mod, simple_util = pcall(require, "luci.passwall.util_simple_shunt")
+		if ok_mod and simple_util and simple_util.rewrite_direct_ruleset_url then
+			local mirror_url = simple_util.rewrite_direct_ruleset_url(url, "")
+			if mirror_url and mirror_url ~= url then
+				if file then api.remove(file) end
+				return_code, result = api.curl_direct(mirror_url, nil, args)
+			end
+		end
+	end
 	if result and result ~= "" then
 		local body, code = result:match("^(.-)%s*([0-9]+)$")
 		if code then
@@ -317,7 +420,7 @@ local function extract_domain(s)
 	local last_dot = nil
 	for i = 1, len do
 		local b = s:byte(i)
-		-- 允许的域名字符：a-zA-Z0-9.- 
+		-- 允许的域名字符：a-zA-Z0-9.-
 		if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 46 then
 			if not start then start = i end
 			if b == 46 then last_dot = i end
@@ -368,36 +471,96 @@ local function non_file_check(file_path, header_content)
 	return false
 end
 
-local function GeoToRule(rule_name, rule_type, out_path)
-	local bin = api.finded_com("geoview")
-	if not (bin and api.compare_versions(api.get_app_version("geoview"), ">=", "0.1.10")) then
-		log("[警告] Geoview 组件缺失或版本过低，规则生成流程已被跳过。")
-		return false
+-- 检查 Geo 所有分类的边界，每个分类抽查首条规则，仅用于识别 Geo 格式。
+local function validate_geo_file(file_path, geo_type)
+	if geo_type ~= "geoip" and geo_type ~= "geosite" then return false end
+	local file = io.open(file_path, "rb")
+	if not file then return false end
+	local size = file:seek("end")
+	if not size or size == 0 or not file:seek("set", 0) then file:close(); return false end
+	local pos, rules = 0, 0
+	-- 使用文件自身的读取缓冲，跳过内容时直接定位，无需维护额外缓冲区。
+	local function skip(length, limit)
+		assert(length <= limit - pos)
+		pos = pos + length
+		assert(file:seek("set", pos))
 	end
-	local geosite_path = asset_location .. "geosite.dat"
-	local geoip_path = asset_location .. "geoip.dat"
-	local file_path = (rule_type == "domain") and geosite_path or geoip_path
-	local geo_arg
-	if rule_type == "domain" then
-		if rule_name == "gfwlist" then
-			geo_arg = "-type geosite -list gfw"
-		else
-			geo_arg = "-type geosite -list cn"
+	-- 未指定数值上限时，仅检查并跳过变长整数，避免 64 位属性值的精度问题。
+	local function varint(limit, maximum)
+		local value, factor = 0, 1
+		for i = 1, 10 do
+			assert(pos < limit)
+			local byte = assert(file:read(1)):byte()
+			pos = pos + 1
+			assert(i < 10 or byte <= 1)
+			if maximum then
+				local digit = byte % 128
+				assert(digit <= math.floor((maximum - value) / factor))
+				value = value + digit * factor
+			end
+			if byte < 128 then return value end
+			factor = factor * 128
 		end
-	elseif rule_type == "ip4" then
-		geo_arg = "-type geoip -list cn -ipv6=false"
-	elseif rule_type == "ip6" then
-		geo_arg = "-type geoip -list cn -ipv4=false"
+		error(false)
 	end
-	local cmd = string.format(bin .. " -input '%s' %s -lowmem=true -output '%s'", file_path, geo_arg, out_path)
-	sys.exec(cmd)
-	local local_file_size = tonumber(fs.stat(out_path, "size") or 0)
-	if local_file_size == 0 then
-		api.remove(out_path)
-		log(rule_name .. " 生成失败，请确保 Geo 文件正确且包含目标规则。")
-		return false
+	-- 字段定义：编码类型、子消息类型（可选）、数值上限（可选）。
+	local schema = {
+		list = {{2, geo_type}},
+		geoip = {{2}, {2, "cidr"}, {0}},
+		geosite = {{2}, {2, "domain"}},
+		cidr = {{2}, {0, nil, 4294967295}},
+		domain = {{0, nil, 3}, {2}, {2, "attribute"}},
+		attribute = {{2}, {0}, {0}}
+	}
+	local parse
+	parse = function(kind, limit)
+		local values, entries = {}, 0
+		local is_entry = kind == "geoip" or kind == "geosite"
+		while pos < limit do
+			if is_entry and values[1] and values[1] > 0 and entries > 0 then
+				skip(limit - pos, limit)
+				return
+			end
+			local tag = varint(limit, 4294967295)
+			local field, wire = math.floor(tag / 8), tag % 8
+			local spec = schema[kind][field]
+			assert(field > 0 and (not spec or wire == spec[1]))
+			local value
+			if wire == 0 then
+				value = varint(limit, spec and spec[3])
+			elseif wire == 2 then
+				value = varint(limit, limit - pos)
+				assert(value <= limit - pos)
+				if spec and spec[2] and not (is_entry and entries > 0) then
+					parse(spec[2], pos + value)
+				else
+					skip(value, limit)
+				end
+				if spec and spec[2] then entries = entries + 1 end
+			elseif wire == 1 or wire == 5 then
+				skip(wire == 1 and 8 or 4, limit)
+			else
+				-- Geo 格式不使用 Protobuf 分组字段。
+				error(false)
+			end
+			if spec then values[field] = value end
+		end
+		if kind == "list" then
+			assert(entries > 0 and rules > 0)
+		elseif kind == "geoip" or kind == "geosite" or kind == "attribute" then
+			assert(values[1] and values[1] > 0)
+		elseif kind == "cidr" then
+			assert(values[1] == 4 or values[1] == 16)
+			assert((values[2] or 0) <= (values[1] == 4 and 32 or 128))
+			rules = rules + 1
+		elseif kind == "domain" then
+			assert(values[2] and values[2] > 0)
+			rules = rules + 1
+		end
 	end
-	return true
+	local valid = pcall(parse, "list", size)
+	file:close()
+	return valid
 end
 
 --fetch rule
@@ -407,36 +570,26 @@ local function fetch_rule(rule_name, rule_type, url, exclude_domain, max_retries
 	local rule_dataset = {}
 	local file_tmp = "/tmp/" .. rule_name .. "_tmp"
 	local rule_final_path = rule_path .. "/" .. rule_name
-	if geo2rule == "1" then
-		url = {"geo2rule"}
-		log(rule_name.. " 开始生成...")
-	else
-		log(rule_name.. " 开始更新...")
-	end
+	log(rule_name.. " 开始更新...")
 
 	for k, v in ipairs(url) do
 		local current_file = "/tmp/" .. rule_name .. "_dl" .. k
 		local success = false
 
-		if v ~= "geo2rule" then
-			for i = 1, max_attempts do
-				local return_code, http_code, header = curl(v, current_file)
-				if return_code == 0 and not non_file_check(current_file, header) then
-					success = true
-					break
-				end
-				api.remove(current_file)
-				log(string.format("%s 第%d条规则下载失败 (HTTP:%s)，正在进行第%d次尝试...", rule_name, k, tostring(http_code), i))
+		for i = 1, max_attempts do
+			local return_code, http_code, header = curl(v, current_file)
+			if return_code == 0 and not non_file_check(current_file, header) then
+				success = true
+				break
 			end
-		else
-			if not GeoToRule(rule_name, rule_type, current_file) then return 1 end
-			success = true
+			api.remove(current_file)
+			log(string.format("%s 第%d条规则下载失败 (HTTP:%s)，正在进行第%d次尝试...", rule_name, k, tostring(http_code), i))
 		end
 
 		if success then
 			local f = io.open(current_file, "r")
 			if f then
-				if rule_name == "gfwlist" and geo2rule == "0" then
+				if rule_name == "gfwlist" then
 					local decode = api.base64Decode(f:read("*all"))
 					for line in string.gmatch(decode, "[^\r\n]+") do
 						line = line:gsub("full:", "")
@@ -537,31 +690,25 @@ local function fetch_geofile(geo_name, geo_type, url)
 	local sha_url = url:gsub((down_filename:gsub("(%W)", "%%%1")), down_filename .. ".sha256sum")
 	local sha_path = tmp_path .. ".sha256sum"
 
-	local function verify_sha256(sha_file)
-		return sys.call("sha256sum -c " .. sha_file .. " > /dev/null 2>&1") == 0
-	end
-
+	local digest
 	local sha_verify = select(1, curl(sha_url, sha_path)) == 0
 	if sha_verify then
 		local f = io.open(sha_path, "r")
 		if f then
 			local content = f:read("*l")
 			f:close()
-			if content then
-				content = content:gsub("(%x+)%s+.+", "%1  " .. tmp_path)
-				f = io.open(sha_path, "w")
-				if f then
-					f:write(content)
-					f:close()
-				end
+			local hash = content and content:match("^(%x+)%s")
+			if hash and #hash == 64 then
+				digest = "sha256:" .. hash
 			end
 		end
-		if fs.access(asset_path) then
-			sys.call(string.format("cp -f %s %s", asset_path, tmp_path))
-			if verify_sha256(sha_path) then
-				log(geo_type .. " 版本一致，无需更新。")
-				return 0
-			end
+		if not digest then
+			log(geo_type .. " SHA256 校验信息无效，更新失败。")
+			return 1
+		end
+		if fs.access(asset_path) and api.verify_sha256(asset_path, digest) then
+			log(geo_type .. " 版本一致，无需更新。")
+			return 0
 		end
 	end
 
@@ -577,21 +724,20 @@ local function fetch_geofile(geo_name, geo_type, url)
 	end
 	if sret_tmp == 0 then
 		if sha_verify then
-			if verify_sha256(sha_path) then
+			if api.verify_sha256(tmp_path, digest) then
 				sys.call(string.format("mkdir -p %s && mv -f %s %s", backup_path, asset_path, backup_path))
 				sys.call(string.format("mkdir -p %s && mv -f %s %s", asset_location, tmp_path, asset_path))
 				reboot = 1
 				log(geo_type .. " 更新成功。")
-				if geo_type == "geoip" then
-					geoip_update_ok = true
-				else
-					geosite_update_ok = true
-				end
 			else
 				log(geo_type .. " 更新失败，请稍后重试或更换更新URL。")
 				return 1
 			end
 		else
+			if not validate_geo_file(tmp_path, geo_type) then
+				log(geo_type .. " 文件格式校验错误，更新失败。")
+				return 1
+			end
 			if fs.access(asset_path) and sys.call(string.format("cmp -s %s %s", tmp_path, asset_path)) == 0 then
 				log(geo_type .. " 版本一致，无需更新。")
 				return 0
@@ -600,11 +746,6 @@ local function fetch_geofile(geo_name, geo_type, url)
 			sys.call(string.format("mkdir -p %s && mv -f %s %s", asset_location, tmp_path, asset_path))
 			reboot = 1
 			log(geo_type .. " 更新成功。")
-			if geo_type == "geoip" then
-				geoip_update_ok = true
-			else
-				geosite_update_ok = true
-			end
 		end
 	else
 		log(geo_type .. " 更新失败，请稍后重试或更换更新URL。")
@@ -658,46 +799,20 @@ if arg2 then
 			geosite_update = "1"
 		end
 	end)
-	if rollback then arg2 = nil end
 else
 	gfwlist_update = uci_get("@global_rules[0]", "gfwlist_update") or "1"
 	chnroute_update = uci_get("@global_rules[0]", "chnroute_update") or "1"
 	chnroute6_update = uci_get("@global_rules[0]", "chnroute6_update") or "1"
 	chnlist_update = uci_get("@global_rules[0]", "chnlist_update") or "1"
-	geoip_update = uci_get("@global_rules[0]", "geoip_update") or "1"
-	geosite_update = uci_get("@global_rules[0]", "geosite_update") or "1"
+	geoip_update = has_xray and (uci_get("@global_rules[0]", "geoip_update") or "0") or "0"
+	geosite_update = has_xray and (uci_get("@global_rules[0]", "geosite_update") or "0") or "0"
 end
-if geo2rule ~= "1" and gfwlist_update == "0" and chnroute_update == "0" and chnroute6_update == "0" and chnlist_update == "0" and geoip_update == "0" and geosite_update == "0" then
-	os.exit(0)
+if gfwlist_update == "0" and chnroute_update == "0" and chnroute6_update == "0" and chnlist_update == "0" and geoip_update == "0" and geosite_update == "0" then
+	append_rule_log("未勾选需要更新的规则项。")
+	write_rule_state("warn")
+	update_lock:close()
+	return
 end
-
-local function check_instance(action)
-	local rule_lock = api.LOCK_PREFIX .. "_rule_update.lock"
-	local sub_lock = api.LOCK_PREFIX .. "_subscribe.lock"
-
-	if action == "start" then
-		math.randomseed(os.time() + math.floor(os.clock() * 1000))
-		api.nixio.nanosleep(0, math.random(100, 1000) * 1000000)
-		if fs.access(rule_lock) then
-			log("有[规则更新]实例正在运行，请稍后再试...\n")
-			os.exit(0)
-		else
-			luci.sys.call("touch " .. rule_lock)
-		end
-	elseif action == "end" then
-		api.remove(rule_lock)
-		return
-	end
-
-	if fs.access(sub_lock) then
-		log("[订阅]实例正在运行，[规则更新]进入队列等待...\n")
-	end
-	while fs.access(sub_lock) do
-		api.nixio.nanosleep(2, 0)
-	end
-end
-
-check_instance("start")
 
 log("开始更新规则...")
 local function safe_call(func, err_msg)
@@ -713,99 +828,56 @@ local function remove_tmp_geofile(name)
 	api.remove("/tmp/" .. name .. ".dat.sha256sum")
 end
 
-if geo2rule == "1" then
-	if geoip_update == "1" and not rollback then
-		log("geoip 开始更新...")
-		safe_call(fetch_geoip, "更新geoip发生错误...")
-		remove_tmp_geofile("geoip")
-	end
-
-	if geosite_update == "1" and not rollback then
-		log("geosite 开始更新...")
-		safe_call(fetch_geosite, "更新geosite发生错误...")
-		remove_tmp_geofile("geosite")
-	end
-
-	-- 如果是手动更新(arg2存在)始终生成规则
-	if arg2 then
-		geoip_update_ok, geosite_update_ok = true, true
-	end
-	if not rollback then
-		chnroute_update, chnroute6_update, gfwlist_update, chnlist_update = "1", "1", "1", "1"
-	end
-
-	if geoip_update_ok then
-		if fs.access(asset_location .. "geoip.dat") then
-			if chnroute_update == "1" then
-				safe_call(fetch_chnroute, "生成chnroute发生错误...")
-			end
-			if chnroute6_update == "1" then
-				safe_call(fetch_chnroute6, "生成chnroute6发生错误...")
-			end
-		else
-			log("geoip.dat 文件不存在,跳过规则生成。")
-		end
-	end
-
-	if geosite_update_ok then
-		if fs.access(asset_location .. "geosite.dat") then
-			if gfwlist_update == "1" then
-				safe_call(fetch_gfwlist, "生成gfwlist发生错误...")
-			end
-			if chnlist_update == "1" then
-				safe_call(fetch_chnlist, "生成chnlist发生错误...")
-			end
-		else
-			log("geosite.dat 文件不存在,跳过规则生成。")
-		end
-	end
-else
-	if gfwlist_update == "1" then
-		safe_call(fetch_gfwlist, "更新gfwlist发生错误...")
-	end
-
-	if chnroute_update == "1" then
-		safe_call(fetch_chnroute, "更新chnroute发生错误...")
-	end
-
-	if chnroute6_update == "1" then
-		safe_call(fetch_chnroute6, "更新chnroute6发生错误...")
-	end
-
-	if chnlist_update == "1" then
-		safe_call(fetch_chnlist, "更新chnlist发生错误...")
-	end
-
-	if geoip_update == "1" then
-		log("geoip 开始更新...")
-		safe_call(fetch_geoip, "更新geoip发生错误...")
-		remove_tmp_geofile("geoip")
-	end
-
-	if geosite_update == "1" then
-		log("geosite 开始更新...")
-		safe_call(fetch_geosite, "更新geosite发生错误...")
-		remove_tmp_geofile("geosite")
-	end
+if gfwlist_update == "1" then
+	safe_call(fetch_gfwlist, "更新gfwlist发生错误...")
 end
 
-if not rollback then
+if chnroute_update == "1" then
+	safe_call(fetch_chnroute, "更新chnroute发生错误...")
+end
+
+if chnroute6_update == "1" then
+	safe_call(fetch_chnroute6, "更新chnroute6发生错误...")
+end
+
+if chnlist_update == "1" then
+	safe_call(fetch_chnlist, "更新chnlist发生错误...")
+end
+
+if geoip_update == "1" then
+	log("geoip 开始更新...")
+	safe_call(fetch_geoip, "更新geoip发生错误...")
+	remove_tmp_geofile("geoip")
+end
+
+if geosite_update == "1" then
+	log("geosite 开始更新...")
+	safe_call(fetch_geosite, "更新geosite发生错误...")
+	remove_tmp_geofile("geosite")
+end
+
+if not is_auto_sync then
 	uci_set("@global_rules[0]", "gfwlist_update", gfwlist_update)
 	uci_set("@global_rules[0]", "chnroute_update", chnroute_update)
 	uci_set("@global_rules[0]", "chnroute6_update", chnroute6_update)
 	uci_set("@global_rules[0]", "chnlist_update", chnlist_update)
-	uci_set("@global_rules[0]", "geoip_update", geoip_update)
-	uci_set("@global_rules[0]", "geosite_update", geosite_update)
+	if has_xray then
+		uci_set("@global_rules[0]", "geoip_update", geoip_update)
+		uci_set("@global_rules[0]", "geosite_update", geosite_update)
+	end
 	uci_save(true)
 end
 
-if reboot == 1 then
+if reboot == 1 and not is_auto_sync then
 	log("重启服务，应用新的规则。")
 	uci_set("@global[0]", "flush_set", "1")
 	uci_save(true)
-	local action = (arg3 == "cron") and " cron" or ""
-	luci.sys.call("/etc/init.d/passwall restart%s > /dev/null 2>&1 &" % action)
 end
 log("规则更新完毕...\n")
+write_rule_state(rule_had_error and "error" or "ok")
 
-check_instance("end")
+update_lock:close()
+if reboot == 1 and not is_auto_sync then
+	local action = arg3 == "cron" and " cron" or ""
+	luci.sys.call("/etc/init.d/passwall restart" .. action .. " > /dev/null 2>&1 &")
+end

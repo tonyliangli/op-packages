@@ -6,6 +6,7 @@ m.redirect = api.url("node_list")
 
 if not arg[1] or not m:get(arg[1]) then
 	luci.http.redirect(m.redirect)
+	return m
 end
 
 formvalue_key = "cbid." .. m.config .. "." .. arg[1] .. "."
@@ -26,6 +27,27 @@ end)
 local s = m:section(NamedSection, arg[1], "nodes", translate("Node Config"))
 s.addremove = false
 s.dynamic = false
+local is_shunt_proto = (m:get(arg[1], "protocol") == "_shunt") or (luci.http.formvalue(formvalue_key .. "protocol") == "_shunt")
+local is_legacy_std = false
+if is_shunt_proto and (m:get(arg[1], "shunt_mode") ~= "simple") and (luci.http.formvalue("load_shunt") ~= "1") then
+	if m:get(arg[1], "default_node") ~= nil then
+		is_legacy_std = true
+	else
+		m:foreach("shunt_rules", function(sr)
+			if m:get(arg[1], sr[".name"]) ~= nil then
+				is_legacy_std = true
+				return false
+			end
+		end)
+	end
+end
+if is_shunt_proto and not is_legacy_std then
+	s.description = string.format(
+		'%s <a href="%s" style="font-weight:600;text-decoration:underline;">%s →</a>',
+		translate("Tip: Manage Simple Shunt channels and default outbound more intuitively on the dedicated page:"),
+		api.url("simple_shunt") .. (arg[1] ~= "simpleshunt" and ("?node=" .. api.UrlEncode(arg[1])) or ""),
+		translate("Open Simple Shunt"))
+end
 
 o = s:option(DummyValue, "passwall", "　")
 o.rawhtml  = true
@@ -73,9 +95,13 @@ o = s:option(ListValue, "type", translate("Type"))
 
 local type_table = {}
 for filename in api.fs.dir(types_dir) do
-	table.insert(type_table, filename)
+	if filename:match("^%d+_") then
+		table.insert(type_table, filename)
+	end
 end
-table.sort(type_table)
+table.sort(type_table, function(a, b)
+	return tonumber(a:match("^%d+")) < tonumber(b:match("^%d+"))
+end)
 
 for index, value in ipairs(type_table) do
 	local p_func = loadfile(types_dir .. value)

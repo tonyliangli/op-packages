@@ -4,13 +4,20 @@ set -eu
 umask 077
 
 LOCK_DIR=/var/lock/haproxy-manager.apply
-LOCK_BUSY_EXIT=75
 TMP_CFG="/tmp/haproxy-manager-apply.$$"
 BACKUP_ID=""
+RAW_REVISION=""
 APPLIED=0
 UHTTPD_CHANGED=0
 
-if [ "${1:-}" = --backup ]; then
+if [ "${1:-}" = --replace-raw ]; then
+	[ "$#" -eq 2 ] || { echo "Usage: apply --replace-raw REVISION" >&2; exit 1; }
+	RAW_REVISION="$2"
+	case "$RAW_REVISION" in
+		''|*[!0-9a-f]*) exit 1 ;;
+	esac
+	[ "${#RAW_REVISION}" -eq 64 ] || exit 1
+elif [ "${1:-}" = --backup ]; then
 	BACKUP_ID="${2:-}"
 	[ "$#" -eq 2 ] || { echo "Usage: apply [--backup YYYYMMDD-HHMMSS]" >&2; exit 1; }
 	is_valid_backup_id "$BACKUP_ID" || { echo "Invalid backup identifier" >&2; exit 1; }
@@ -23,6 +30,20 @@ operation_lock_acquire "$LOCK_DIR" || {
 	echo "Another HAProxy Manager operation is already running." >&2
 	exit "$LOCK_BUSY_EXIT"
 }
+
+SOURCE_MODE="$(config_source_mode)"
+if [ "$SOURCE_MODE" = raw ] && [ -z "$RAW_REVISION" ]; then
+	operation_lock_release "$LOCK_DIR"
+	echo "An active custom HAProxy configuration must be edited in Services or Raw Config." >&2
+	exit 1
+fi
+if [ -n "$RAW_REVISION" ] && {
+	[ "$SOURCE_MODE" != raw ] || [ "$RAW_REVISION" != "$(config_revision)" ]
+}; then
+	operation_lock_release "$LOCK_DIR"
+	echo "Managed settings or the custom file changed. Reload Settings before switching modes." >&2
+	exit 1
+fi
 
 cleanup_temp() {
 	rm -f "$TMP_CFG"
@@ -67,10 +88,18 @@ restore_on_error() {
 }
 trap restore_on_error EXIT
 
+# Validate a takeover before arming rollback or changing any live settings.
+if [ -n "$RAW_REVISION" ]; then
+	HM_REPLACE_RAW=1 /usr/libexec/haproxy-manager/generate "$TMP_CFG" >/dev/null
+	/usr/libexec/haproxy-manager/validate "$TMP_CFG"
+fi
+
 if [ -n "$BACKUP_ID" ]; then
 	[ -d "$(backup_dir)/$BACKUP_ID" ] || { echo "Backup not found: $BACKUP_ID" >&2; exit 1; }
 else
-	BACKUP_ID="$(basename "$(/usr/libexec/haproxy-manager/backup)")"
+	backup_path="$(/usr/libexec/haproxy-manager/backup)"
+	is_valid_backup_id "${backup_path##*/}" || exit 1
+	BACKUP_ID="${backup_path##*/}"
 fi
 
 /usr/libexec/haproxy-manager/migrate >/dev/null
@@ -95,13 +124,13 @@ defer_disabled_reload() {
 	operation_lock_set_pid "$LOCK_DIR" "$!"
 }
 
-if [ "$(uci_get main enabled 0)" != 1 ]; then
+if [ -z "$RAW_REVISION" ] && [ "$(uci_get main enabled 0)" != 1 ]; then
 	MODE="$(active_mode)"
 	restore_uhttpd_bindings
 	[ "$UHTTPD_CHANGED" != 1 ] || uci commit uhttpd
 	/usr/libexec/haproxy-manager/firewall-sync --disable >/dev/null
 	case "$MODE" in
-	generated|raw)
+	generated)
 		/etc/init.d/haproxy stop >/dev/null 2>&1 || true
 		/etc/init.d/haproxy disable >/dev/null 2>&1 || true
 		uci set "$CONFIG.main.active_mode=none"
@@ -122,11 +151,19 @@ if [ "$(uci_get main enabled 0)" != 1 ]; then
 	exit 0
 fi
 
-/usr/libexec/haproxy-manager/generate "$TMP_CFG" >/dev/null
-/usr/libexec/haproxy-manager/validate "$TMP_CFG"
+if [ -z "$RAW_REVISION" ]; then
+	/usr/libexec/haproxy-manager/generate "$TMP_CFG" >/dev/null
+	/usr/libexec/haproxy-manager/validate "$TMP_CFG"
+fi
+
+if [ -n "$RAW_REVISION" ] && [ "$RAW_REVISION" != "$(config_revision)" ]; then
+	BACKUP_ID=""
+	echo "HAProxy configuration changed while preparing the generated file." >&2
+	exit 1
+fi
 
 if [ "$(uci_get main manage_firewall 0)" = 1 ]; then
-	/usr/libexec/haproxy-manager/firewall-sync --check >/dev/null
+	HM_REPLACE_RAW="${RAW_REVISION:+1}" /usr/libexec/haproxy-manager/firewall-sync --check >/dev/null
 fi
 
 MANAGE_UHTTPD="$(uci_get main manage_uhttpd_bind 0)"
@@ -144,9 +181,11 @@ fi
 
 [ "$UHTTPD_CHANGED" != 1 ] || uci commit uhttpd
 
-/usr/libexec/haproxy-manager/firewall-sync >/dev/null
+HM_REPLACE_RAW="${RAW_REVISION:+1}" /usr/libexec/haproxy-manager/firewall-sync >/dev/null
 atomic_install_file "$TMP_CFG" "$HAPROXY_CFG"
+[ -z "$RAW_REVISION" ] || uci set "$CONFIG.main.enabled=1"
 uci set "$CONFIG.main.active_mode=generated"
+uci set "$CONFIG.main.generated_revision=$(config_revision)"
 uci commit "$CONFIG"
 /etc/init.d/haproxy enable >/dev/null 2>&1 || true
 

@@ -2,6 +2,554 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.9.2-r1] - 修复旧版 ucode 缺失 math.floor/ceil/isinf
+
+- 25.12-6.12 固件（ucode 2026.01.16）打开插件仍报
+  `Unhandled exception … Module does not export floor`：`floor` / `ceil` /
+  `isinf` 直到 ucode 2026-10-28 才加入 `math` 模块，旧版在 `import` 阶段就会
+  校验导出名并失败
+- `substore/util.uc` 不再从 `math` 导入这三个函数，改为等价语义的本地实现
+  （`int()` + 修正方向）；`math` 只保留三版都有的 `isnan` / `rand` / `srand`
+- 控制器统计平均延迟改用 `int(x + 0.5)`（值恒非负，即四舍五入），不再依赖
+  `math.floor`
+
+## [2.9.1-r1] - 移除数组解构声明，兼容旧版 ucode
+
+- 全仓 15 个文件约 114 处 `const [a] = …` / `let [a, b] = …` 数组解构声明改为
+  索引访问（该语法由 ucode 2026-10-28 才加入）
+- 修复 24.10-6.6（ucode 2025.07.18）与 25.12-6.12（ucode 2026.01.16）打开
+  「服务 → 订阅管理」时报 `Syntax error: Expecting variable name`
+  （`subscriptions.ut` 第 15、109 行）
+
+## [2.9.0-r1] - 更新界面截图
+
+- 更新 README 中的界面截图（`screenshot.png`），与当前订阅列表一致：
+  「选择格式」独立成列、选定后显示订阅链接与「复制」、列宽固定不跳变
+- 本版无代码变更，仅同步截图与版本号
+
+## [2.8.13-r1] - 卸载时清理 UCI 配置文件并注销 LuCI 登录
+
+- **卸载自动删除 `/etc/config/substore`**：包新增卸载钩子（apk 的
+  post-deinstall / opkg 的 postrm），在真正卸载时删除本包安装的 UCI 配置
+  文件。订阅与节点数据在 `/etc/substore`，属于用户数据，卸载时保留，重装后
+  继续可用；其余文件一律不动
+- **卸载自动注销 OpenWrt 登录**：登录会话保存在 rpcd 内存里，卸载本包不会
+  动它们，旧登录态会一直留到会话超时。钩子延迟两秒后销毁全部 LuCI 会话
+  （全零的未认证会话除外），浏览器里的旧 cookie 随之失效，下次访问回到
+  登录页；延迟是为了让「卸载成功」的响应先发回浏览器
+- 升级不会触发这两个动作（apk 的 post-deinstall 与 opkg 的 postrm 都只在
+  卸载时执行）
+
+## [2.8.12-r1] - 复选框与文字对齐；选定格式后列表布局不再跳变
+
+- **节点页「降序」与复选框垂直对齐**：过滤栏里的复选框标签改为 inline-flex
+  居中排布，并抵消 argon 主题为普通流基线排版加在 `label > input` 上的
+  `top` / `right` 偏移 —— 该偏移在 flex 布局里会把方框往下、往左推出行外
+- **订阅列表布局固定**：选定格式后收起提示不再用 `display:none`，改为留在
+  布局里、不可见、高度归零。提示的整行文字撑着「订阅链接」列的最小宽度，
+  原先从布局里整个移除后，只选一行时还被其他行撑着，等所有可选订阅都选过
+  格式，该列塌缩、表格重新分配列宽，界面跳变。现在 1400 / 1600 / 1920 /
+  2560px 下逐个选择、全部选择、逐个取消、全部取消，各列宽度与初始状态完全
+  一致，行高也不变
+
+## [2.8.11-r1] - 格式列贴靠链接列；收紧截断上限；提示固定单行
+
+- **「选择格式」列收缩到下拉框宽度**：该列不再按比例分走多余宽度，下拉框
+  右移紧贴「订阅链接转换」列（1920px 下间隙由 62px 收到 7px，2560px 下由
+  161px 收到 7px），多出的宽度回到链接列
+- **「名称」截断上限改为 15 个字符**：超出时显示前 14 个字符加省略号（合计
+  15 个）并悬停查看完整名称；未超出时不加悬停
+- **「组合」来源截断上限改为 30 个字符**：规则同上
+- **提示固定单行**：`选择格式后生成订阅链接，格式可随时切换` 与
+  `更新并解析出节点后再选择格式` 加 `white-space: nowrap`，1400 / 1600 /
+  1920px 下均整行显示，表格仍与卡片同宽
+
+## [2.8.10-r1] - 链接列靠右；名称与组合类型截断显示
+
+- **「订阅链接转换」内容靠右**：链接输入框与「复制」按钮改为右对齐；
+  「操作」列也改为只占按钮组本身的宽度，宽度不足时不再把多余空间留在
+  「复制」和「更新」之间（宽屏下此前会空出七八十像素）
+- **名称最多显示 30 个字符**：超出时截断为前 29 个字符加省略号（共 30 个），
+  完整名称放 `title` 悬停查看；未超出 30 个字符时不加悬停
+- **「组合」来源最多显示 40 个字符**：超过时截断并悬停查看完整内容，未超过
+  时不加悬停（与「远程订阅」的悬停方式一致）
+- 截断按 UTF-8 字符（码点）计数，中文名称不会被切在半个汉字上
+
+## [2.8.9-r1] - 操作按钮恢复单行；客户端类型提示留白
+
+- **操作列恢复一行**：「更新 / 编辑 / 节点 / 输出」回到单行显示（与 2.8.6
+  一致）。2.8.7 为了消除「3+1」折行改成了两列网格，结果是固定两行；
+  现在改为不换行、靠右排列
+- **「订阅客户端类型」提示留白**：下拉框下方的说明文字与输入行之间原先只有
+  约 3px，紧贴在一起；上边距增加到 0.6em（实测约 8px）
+
+## [2.8.8-r1] - 选定格式后隐藏提示
+
+- **选定格式后隐藏提示**：「选择格式后生成订阅链接，格式可随时切换」只在
+  未选择格式时显示；选定后转换出的链接和「复制」按钮出现，提示随即隐藏，
+  切回「选择格式」时恢复显示。尚未解析出节点时的那条提示（先更新再选格式）
+  无下拉可切换，不受影响
+
+## [2.8.7-r1] - 格式下拉框独立成列
+
+- **「选择格式」单独一列**：原先格式下拉框、生成的订阅链接和「复制」按钮
+  挤在「订阅链接转换」同一个单元格里；现在下拉框独占一列，右侧一列只在
+  选定格式后才出现链接与复制按钮
+- 交互不变：未解析出节点时下拉框仍置灰并提示先更新；切回「选择格式」会
+  再次隐藏链接。空列表行的 `colspan` 随列数同步由 8 改为 9
+- **表格宽度适配新增的列**：生成的链接输入框改用 `size="1"` + 可收缩宽度，
+  不再是列的最小宽度，展开链接后整张表仍不超出卡片；单元格左右内边距从
+  主题默认的 20px 收紧到 0.6em，把宽度让给内容
+- **操作列固定 2×2**：四个按钮由按可用宽度折行（会出现 3+1）改为两列网格，
+  靠右排列且始终 2×2
+
+## [2.8.6-r1] - 列表改显示订阅类型
+
+- **「订阅地址」列改为「订阅类型」**：远程订阅显示 `[远程订阅]`，与已有的
+  `[本地]`、`[组合]` 标签并列；完整订阅地址放进 `title`，鼠标悬停即可查看
+- **完整地址不再平铺**：此前长 URL 在列内折成多行、把行高撑得很高，且地址
+  里的订阅 token 直接显示在列表上；现在列表只显示类型，完整地址、编辑表单
+  与下载链接均不受影响
+
+## [2.8.5-r1] - 订阅列表操作按钮右对齐
+
+- **操作列按钮靠右**：「更新 / 编辑 / 节点 / 输出」改为在列内右对齐，并补
+  0.5em 右内边距。各主题表格单元格自带的 padding 宽度不一，只靠单元格
+  留白时按钮在 padding 较小的主题里会贴住卡片右缘；显式留白后与卡片边缘
+  保持约 26px 间距（argon 实测）。按钮多时仍按需折行，每行都靠右
+
+## [2.8.4-r1] - 移除行内删除按钮；新增清空订阅
+
+- **列表行内删除按钮移除**：行内「删除」只删当前一条，顶部「删除」删勾选的
+  （一条或多条），两者作用重叠；勾选行首复选框后点顶部「删除」即可删单条，
+  因此去掉行内按钮及其确认提示，页面少一个误点的破坏性按钮
+- **新增「清空订阅」**：顶部「删除」右侧新增按钮，二次确认后删除全部订阅
+  及其节点数据。实现上复用批量删除的服务端流程（逐条 `core.remove`），
+  组合来源剪除、节点文件清理、cron 重写都与手动删除一致；列表为空时按钮置灰，
+  不做无意义的提交
+
+## [2.8.3-r1] - 复选框与后续文字间距、按钮行左侧留白
+
+- **复选框与文字贴连**：`.substore-check-row` 是 flex 行，浏览器会丢弃
+  复选框与后续文字之间的空白字符，加上 2.8.1 给复选框设了 `margin: 0`，
+  「启用规则」后的说明文字、组合订阅来源行的订阅名都与方框贴在一起。
+  改为只在方框右侧补 0.5em 间距（方框本身不动，仍与上方输入框左对齐）
+- **协议筛选复选框贴连**：协议名分组（`span.substore-nowrap`）内是
+  「复选框 + 协议名」，复选框带内联 `margin:0`，改为容器 `gap: 0.35em`
+- **列表按钮行顶格**：2.8.2 只补了上下内边距，第一个按钮「添加订阅链接」
+  仍紧贴卡片左缘；改为四周统一 0.75em 内边距
+
+## [2.8.2-r1] - 探测修复与列表按钮行留白
+
+- **TCPing 恒失败**：BusyBox 的 `nc` 没有 `-z` 选项，旧的 `nc -z -w` 在
+  OpenWrt / ImmortalWrt 上只会打印用法并失败。改用 curl 的
+  `%{time_connect}`（TCP 握手耗时）：节点端口不返回 HTTP 也算连通，
+  与 HTTP 状态无关；未安装 curl 时回退 wget（仅能测到 HTTP 层）
+- **`127.0.0.1` 占位假节点误报**：UA 不匹配时机场下发的占位节点全是
+  `127.0.0.1:1080`，从路由器本地探测必然「成功」（约 0ms），会把假节点
+  显示成最快的节点。探测目标现在拒绝本机 / 未指定地址，按失败处理
+- **探测语义说明**：节点页新增提示，README 同步说明 Ping / TCPing /
+  URL 测试是从路由器**直连探测**节点服务器，与 Clash Verge / OpenClash
+  经代理访问 `generate_204` 得出的延迟不是同一指标，数字不可直接比较
+- **订阅列表按钮行留白**：顶部「添加订阅链接 / 添加本地订阅 / 添加组合订阅 /
+  删除」按钮行补上下内边距。argon 的 `.cbi-section` 自带背景色但
+  padding 为 0，按钮原本紧贴卡片上下沿
+- **仓库不再发布 `docs/`**：设计文档只保留在本地开发目录，`.gitignore`
+  加入 `/docs/`；README / README.en.md 移除失效链接。`docs/` 原本就不参与
+  打包，构建与安装不受影响
+
+## [2.8.1-r1] - 表单按钮留白与复选框 / 表格对齐修复
+
+修复 2.8.0-r1 在真机（argon 3.1.2）上发现的四处排版问题：
+
+- **表单底部留白**：新增 / 编辑订阅（远程、本地、组合）与节点编辑页的
+  保存 / 返回按钮组下方补上留白。argon 的 `.cbi-page-actions` 内边距为 0，
+  按钮组原本紧贴内容区底边；bootstrap 有内边距但按钮仍贴底。新增
+  `.substore-form-actions` 修饰类，以双类选择器覆盖两个主题的单类规则
+- **返回按钮右侧留白**：「返回」不再贴着内容区右缘（右内边距 1.5em）
+- **复选框与文字对齐**：表单里的独立复选框改用 flex 行（`substore-check-row`），
+  方框与同一行的标签文字垂直居中，不再出现方框比文字高半行；协议筛选的
+  「复选框 + 协议名」分组和组合订阅的来源勾选行一并处理
+- **订阅列表对齐**：「URL」单元格去掉 `cbi-value-description`（它把 `td`
+  变成 `display:block` 并缩小字号），URL 与其他列一样垂直居中；「操作」列
+  改回真正的表格单元格，按钮组放进内层 `div`（原先 `td` 上的 `display:flex`
+  破坏单元格对齐）；本应用表格的单元格统一 `vertical-align: middle`
+
+## [2.8.0-r1] - 后端整体迁移到 ucode；最低版本 24.10；主题适配
+
+**后端整体由 Lua 迁移到 ucode**（用户决定，推翻 2.7.4-r1 的「不迁移」结论）：
+
+- 核心库 18 个模块：`root/usr/share/substore/*.lua` →
+  `root/usr/share/ucode/substore/*.uc`；一个模块一个文件，接口与错误返回
+  （`[value, err]`）保持与 Lua 版一致，实现按 ucode 的 `try/catch`、数组/对象
+  区分与 `regexp()` 重写
+- 控制器：`controller/admin/substore.lua` → `luci/controller/admin/substore.uc`
+  （menu.d 的 `module` / `function` 指向 ucode 模块）
+- 模板：7 个 `.htm` → `.ut`，另加 `common.ut` 共用样式；`view.uc` 提供模板侧
+  辅助（查询串取值、时间格式化、注入脚本的 JSON 编码）
+- cron：`substore-cron.sh` 内嵌的 Lua 片段换成 ucode，统计与退出码语义不变
+  （逐条失败写 stderr，`N ok, M failed` 结果行缺失按失败处理）
+- 依赖：`luci-lua-runtime + luci-compat` → `luci-base + ucode-mod-fs +
+  ucode-mod-math`；**最低支持版本由 23.05 提高到 24.10**
+- 仓库删除全部 Lua 源码与安装规则；本地 Lua 测试目录不再随仓库发布
+  （`.gitignore` 加入 `/tests/`）
+
+**主题适配**
+
+- 页面颜色优先取主题 CSS 变量，并带第二层回退；三个主题各按自己实际提供的
+  变量取值：
+
+  | 主题 | 使用的变量 |
+  | --- | --- |
+  | luci-theme-bootstrap（24.10 / 25.12 默认） | `--error-color-high` / `--text-color-medium` / `--primary-color-high` / `--border-color-low` |
+  | luci-theme-argon 3.x | `--muted-text` / `--link-color` / `--primary-color-high` / `--text-color-low`（`--border-color-low`）；错误色没有可作小字文字的变量，用兜底色（argon 只有品牌色 `--danger`） |
+  | luci-theme-argon 2.x | `--text-color-low`（2.4.x）/ `--primary`；2.2 / 2.3 缺失的变量落到代码内的兜底色 |
+
+- 亮/暗自动跟随 `prefers-color-scheme`；argon 的自动模式（无 `data-argon-mode`）
+  走媒体查询，手动模式（`data-argon-mode="light"|"dark"`）由属性选择器覆盖，
+  用户无需在本应用里切换
+- 提示框 / 行闪烁的底色改为半透明色自己叠加，不用 `--error-color-low` /
+  `--success-color-low` / `--error-bg` / `--success-bg`——这些是配白字的实心
+  底色（按钮、徽章），拿来当浅底纹会变成红底红字（实测对比度 1.25）
+- 成功 / 错误小字改用可读的按模式切换颜色：bootstrap 用其
+  `--error-color-high`；argon 的 `--danger` / `--success` 是品牌色，亮色下
+  作小字对比度不足（1.87 / 2.98），因此错误色与成功色都用代码内的兜底色
+- 对比度实测（WCAG，计算样式）：argon 3.1.2 亮/暗下错误 5.2 / 9.75、成功
+  4.63 / 10.18、提示框 4.34 / 9.44；bootstrap 错误文字沿用主题自身配色
+  3.98 / 3.91（浅红底纹上 3.3～3.8），成功色 5.0 左右
+- `nodeform.js` 节点行的边框改用 `--border-color-low`，暗色下不再是亮灰线
+- 布局随主题检查一并修正：表头 `white-space: nowrap` + 表格 `width: 100%`，
+  避免窄列把表头挤成竖排单字；操作列改 flex 折行（`min-width: 10rem`），
+  窄屏下按钮不再一字一行；订阅列表操作列加 `substore-actions` 类
+
+**修复（迁移中发现）**
+
+- ucode 模板引擎会裁掉 `{%` / `%}` 两侧的空格（`lstrip_blocks` / `trim_blocks`，
+  源码级核实：只裁空格与制表符，不裁换行；`{{ }}` 不受影响）。条件属性
+  （`selected` / `checked` / `disabled`）此前被渲染成 `value=""selected=...`
+  这类无分隔写法，现把空格写进块体内部（`{% if (c): %} selected="selected"{% endif %}`），
+  31 处条件属性全部修正
+- 下载文件名过滤器在 musl/TRE 上不能写 `\-`（"Invalid character range"），
+  改为连字符置于字符类末尾
+- `view.uc` 的注入脚本 JSON 编码不能用 `json()`（ucode 的 `json()` 只负责解析，
+  传对象会报错），改用 `sprintf('%J')` 并把全部 `<` 转义为 `<`
+- `replace()` 配合 `regexp()` 时默认只替换第一处，重命名规则会只改名字里的第一个
+  匹配；改为显式带 `g` 标志，恢复 Lua `gsub` 的全局替换语义。重命名规则本身
+  由 Lua 模式改为 POSIX ERE（分组内 `|` 现在是「或」，`\d` / `\w` / `\s`
+  仍会被翻译），页面帮助与中英文 README 同步改写
+
+**数据与兼容**
+
+- 数据目录、`subscriptions.json` 结构、下载链接格式均不变：从 Lua 版升级无需
+  迁移数据；Lua 版安装的文件由包管理器在升级时清理
+- 新增 8 条界面 msgid 的中文译文（`Last updated` / `Remaining traffic` /
+  `Remaining time` / `Schedule` / `Testing...` / `Test failed` /
+  `Parse error` / `Fail`）
+
+**文档**
+
+- `UCODE_MIGRATION.md` 标记为「已执行」，保留评估作决策记录；
+  `ARCHITECTURE.md` / `PLAN.md` / `SECURITY.md` / `TESTING.md` / `BUILD.md`
+  与中英文 README 同步改为 ucode 与 24.10 基线
+
+### 影响
+
+**后端实现整体替换，功能与数据格式不变。** 版本号由 `2.7.4-r1` 更新为
+`2.8.0-r1`。已在 OpenWrt（ucode 2026.10.28 / luci-base 26.309）设备上逐页验证：
+列表 / 远程与本地订阅增删改 / 更新解析 / 组合订阅 / 批量删除 / 节点筛选编辑探测 /
+重命名规则（精确 / 正则 / 模板，含全局替换与捕获引用）/ 15 种输出 / 公开下载链接 /
+cron / ACL / token 校验 / 表单回显 / 中英文界面 / bootstrap 与 argon 3.x 主题。
+
+主题部分：在设备上装入 luci-theme-bootstrap 与 luci-theme-argon 3.1.2，用
+无头 Chromium 分别模拟 `prefers-color-scheme: light|dark` 与 argon 的
+`data-argon-mode`，逐页截图并读取计算样式核对对比度；argon 2.2 / 2.3 / 2.4.8
+的 CSS 从上游发行文件核对变量表（设备未装 2.x，未做实机截图，缺失变量由
+回退链覆盖）。
+
+## [2.7.4-r1] - 修正 UCODE_MIGRATION.md 的错误前提（仅文档）
+
+`docs/UCODE_MIGRATION.md` 的初版评估建立在一条不成立的前提上：ucode 可以通过
+`include()` 复用 Lua 核心库。实际 ucode 的 `include()` / `loadfile()` /
+`loadstring()` 只编译 ucode 源码，无法加载 `.lua`，两个运行时也不能互相
+`require`——迁移是约 2.3 万行的重写，不存在「只迁模板、核心库复用」的路径。
+重写后同时修正了四处事实错误：
+
+- 25.12 兼容性：`openwrt-23.05` / `openwrt-25.12` / `master` 三个分支均仍提供
+  `luci-lua-runtime`，初版「25.12 可能移除 Lua 运行时」没有依据；23.05 起
+  LuCI 已是 ucode dispatcher + Lua 兼容层，并非初版所说的纯 Lua。
+- 模板清单：初版列出的 `settings.htm` 并不存在，实际为 7 个模板（补上
+  `local_form.htm` / `node_edit.htm` / `combo.htm`）。
+- `.htm` → `.ut` 语法对照：`.ut` 使用 `{% %}` / `{{ }}` / `{# #}` /
+  `{% include('header') %}` / `{{ _('Text') }}`，不是 `<% %>` 标签集；
+  且 `{{ }}` 不做 HTML 转义（需显式 `entityencode()`，对应 Lua 侧 `pcdata()`）。
+  标签形式对照 LuCI 25.12 源码核实，转义语义对照 ucode 官方手册核实。
+- 补入真实规模（核心 8,710 行、控制器 612、模板 1,146、cron 82、测试 12,377）
+  与语义硬点（357 处 Lua pattern 调用、257 处 `%` 字符类、15 处非贪婪 `.-`、
+  4 处 `pcall`、3 个元表哨兵），并给出结论：当前无迁移必要，列出三个触发门槛。
+
+`docs/ARCHITECTURE.md` §6 与 `docs/PLAN.md` 中引用同一错误前提的表述一并修正。
+
+### 影响
+
+**仅文档，无代码、无测试变更。** 版本号由 `2.7.3-r3` 更新为 `2.7.4-r1`
+（按维护者指定，未走 r4–r9），README / README.en / `docs/INSTALL.md` 同步。
+全套 59 个 Lua 测试全部通过（各文件自报的 passed 数合计 2,698 条断言、0 失败），
+`tests/cron_result_test.sh` 14 条通过、0 失败（未改动被测代码，跑一遍确认无意外）。
+
+## [2.7.3-r3] - 安装命令改用通配文件名，翻译包并入对应包管理器代码块（仅文档）
+
+`README.md` / `README.en.md` 的安装步骤不再写死版本号：opkg 用
+`luci-app-substore_*.ipk`，apk 用 `luci-app-substore-*.apk`，避免每次升
+PKG_RELEASE 后文档里的文件名立刻过期。简体中文翻译包的安装命令移入同一代码块，
+用注释标明「中文界面需额外安装翻译包」；原先单独的翻译包安装代码块随之删除，
+只保留 `PKG_PO_VERSION` 的说明。
+
+### 影响
+
+**仅文档，无代码、无测试变更。** PKG_RELEASE 按版本约定 `2.7.3-r2` → `2.7.3-r3`，
+README 与 `docs/INSTALL.md` 的版本号同步更新。全套 **59 个测试文件、179 条断言、
+0 失败**（未改动被测代码，跑一遍确认无意外）。
+
+## [2.7.3-r2] - README 章节重排：安装提前，构建并入「从源码编译」（仅文档）
+
+`README.md` / `README.en.md` 的「安装」整体移到「功能特性」之前，让拿到包的人先看到
+安装方式、再看能力清单；「安装」末尾新增 **从源码编译** 小节，原先独立成节的
+「构建」并入其中并删除。
+
+合并时修正了原「构建」段里一条**不存在的 make 目标**：
+`make package/luci-i18n-substore-zh-cn/compile` —— make 的目标按目录生成、不按包名，
+`.github/workflows/build.yml` 与 `docs/BUILD.md` 均已写明这一点。新小节改为经 CI
+验证过的做法：翻译包与主包同属 `package/luci-app-substore`，随同一条 `compile`
+命令产出；它是 HIDDEN 包（无 Kconfig prompt），编译前需显式打开语言符号：
+
+```sh
+echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
+make defconfig
+```
+
+同时把 README 与 `docs/INSTALL.md` 中滞后的版本号 `2.7.2-r1` 同步为 `2.7.3-r2`。
+
+### 影响
+
+**仅文档，无代码、无测试变更。** PKG_RELEASE 按版本约定 `2.7.3-r1` → `-r2`。全套
+**59 个测试文件、179 条断言、0 失败**（未改动被测代码，跑一遍确认无意外）。
+
+## [2.7.3-r1] - 结清「附：P2 修复范围」：改写为历史范围定义（仅文档）
+
+`docs/LEGACY_ISSUES.md` 末尾的「附：P2 修复范围」一节，是 P2 **开工时**写下的范围
+定义（`2d29250`，即 P2 批次一那次提交），原文用「**例如** … 等」，本身即带示例
+性质。它此前读起来像一份待办清单，容易让人以为还剩一批中危 / 低危项没修。
+
+本轮核对后的结论：**P2 已全部结清**。范围区间共 38 项，其中 **35 项**能逐一对到
+CHANGELOG 落点 —— 批次一～批次七（`[2.6.3-r1]`～`[2.6.9-r1]`），M26 更早在
+P0 批次四（`[2.6.0-r5]`）就已修复。该节现在补了一张 ID → 落点的索引表。
+
+**三项查无实据：M6 / L15 / L19。** 原始 70 项审计表（高危 14 / 中危 30 / 低危 26）
+从未落盘（见该文件开头的「编写纪律」）：M6 只在那一行范围定义里被提及过一次，
+L15 / L19 连提及都没有、是被 `L8～L26` 区间顺带覆盖进去的。编号不指向任何模块，
+无从复核当时指的是什么 —— 按「不猜」原则**不为它们补写描述**，也不假装它们已被
+评估过，只在该节如实写明「无据可查」。区间外的 L2（死代码，P4 已删）与同样查无
+记录的 L7 一并备查。
+
+### 影响
+
+**仅文档，无代码、无测试变更。** PKG_RELEASE 按 Makefile 的版本约定滚动：
+`2.7.2` 已用到 r9，达到 r10 触发 PKG_VERSION 末位 +1、PKG_RELEASE 重置为 1，
+故本轮为 `2.7.3-r1`。
+
+全套 **59 个测试文件、0 失败**（未改动任何被测代码，跑一遍确认无意外）。
+
+## [2.7.2-r9] - Loon 引号包裹的位置参数放行逗号（LEGACY_ISSUES 7.9 e 修订）
+
+第五轮把 7.9(e) 判为「含英文逗号就整条丢弃」，理由里有一句是错的。本轮复核后
+只推翻其中的**位置参数**那一半。
+
+### 修复 — 7.9(e) 修订：Loon 引号包裹的位置参数放行逗号
+
+第五轮 `surge_line` 的注释写着「Loon 的那对引号只是标记，值里的逗号照样是分隔符」。
+Loon 官方文档（`nsloon.app/docs/Node/`）的原文是「**参数值中含有英文逗号时，请使用
+双引号包裹**」—— 这句话只在客户端解析是**引号感知**的前提下才成立，也就是说那对
+双引号**确实**能保住值里的逗号。原注释把引号当成了纯装饰，据此推出的「引号救不了
+逗号」不成立，整条丢弃的代价（极少见的「密码里带逗号」的节点在 Loon 上被丢弃）
+也就失去了依据。
+
+判据改成「这个值是不是引号完整包裹的」（`v:match('^".*"$')`），**不是** `is_loon`：
+
+* Loon 位置参数（`loon_positional` 无条件加引号）→ **放行**含逗号的值；
+* Loon 的裸位置参数（无引号，如加密方式）→ 仍丢弃（无引号语义）；
+* 具名参数（Surge 家族，以及 Loon 的 `sni=` / `ws-path=` 等）→ 仍丢弃：Surge 家族的
+  引号语义未获文档证据，且解析端不对具名值 unquote，加引号会直接断掉回环；
+* Surfboard 的裸位置参数（anytls）→ 仍丢弃。
+
+判据选「是否引号包裹」而非「是否 Loon」，让上述四种情形自动分开，不必再分叉一次。
+
+**安全性**来自 `loon_positional` 的两条既有保证：它无条件把 Loon 的位置凭据包成
+`"…"`（引号是 Loon 语法的一部分），且值里含 `"` 时直接返回 `nil`（整条丢弃，走不到
+这一行）—— 于是引号包裹的值内部不可能出现落单引号，
+`parser_surge.split_fields` 的「奇数引号回退」分支不会被本行的输出触发。
+
+具名参数检查原样不动。
+
+### 测试
+
+* `tests/output_formats_test.lua`：第五轮那条 `loon comma password drops node` 翻转成
+  `loon comma password kept (quoted positional)`，并补 `loon rt comma password` /
+  `loon rt comma method` 两条回环断言（放行的前提就是能原样回环）；`surge comma
+  password drops node` 保留为反向护栏。
+* `tests/anytls_reality_test.lua`：新增 `surge_line comma in quoted positional
+  password kept`、`loon comma password round-trips`、`surge_line comma in loon vless
+  uuid kept`；保留具名密码、裸位置密码两条护栏。
+* 断言先取 `local line = fmts.surge_line(...)` 再判 `type(line) == "string"`：直接在
+  `nil` 上调 `:find` 会抛错、吞掉同文件后续断言，反向验证就只剩「崩了」。
+* 反向验证：把谓词改回无条件丢弃 → **6 条 FAIL** 全部指向本轮改动，4 条护栏断言
+  始终绿；还原后全绿。
+* 全套 **59 个测试文件、0 失败**。
+
+## [2.7.2-r8] - Surge / SurgeMac 一并丢弃 Hysteria v1（LEGACY_ISSUES 7.9 j）
+
+第六轮把 Loon 的 Hysteria v1 丢弃了，本轮把同一条证据链延伸到 Surge 家族。
+
+### 修复 — 7.9(j)：Surge / SurgeMac 丢弃 Hysteria v1
+
+第六轮新发现 (j)：Surge 家族的手册协议清单里写的也是 **"Hysteria 2"**，
+`manual.nssurge.com/policies/hysteria.html` 是 404 而同目录的 `hysteria2.html`
+存在 —— 与 Loon 同一情形，而本生成器仍会给这两家输出 `hysteria, ...` 行。
+
+`FAMILY_CAPS.surge` / `FAMILY_CAPS.surgemac` 各加 `hysteria = false`，整条丢弃。
+被丢的仍然只有上一代 **v1**：Hysteria 2 三家都支持，不受影响。
+
+**Surfboard 不在其中**：`getsurfboard.com` 的 `profile-format/proxy/external-proxy`
+一节及其无斜杠形式都返回 404，无法证实它读不懂 v1。既然没有证据，就不替它丢弃 ——
+能力表对 Surfboard 保持沉默（`caps[p] == nil` 一律保留）。测试里有一条断言钉住这点，
+防止日后有人「顺手统一」。
+
+### 测试
+
+* `tests/protocol_registry_test.lua`：`hysteria` 的丢弃表加 `surge` / `surgemac` 两条。
+* `tests/output_formats_test.lua`：(j) 新增 5 条断言（surge 丢/留、组不含 v1、
+  surgemac 丢、surfboard 留），并删去第六轮那条 `finding j pending` 的占位断言。
+* 反向验证：把 `hysteria = false` 从 surge / surgemac 撤掉，确认测试变红
+  （output_formats 3 条 + registry 1 条），且 surfboard 那条**始终绿**（本就无关）。
+* 全套 **59 个测试文件、0 失败**。
+
+## [2.7.2-r7] - Loon 丢弃 Hysteria v1、skip-cert-verify 改写 true（LEGACY_ISSUES 7.9 g/h）
+
+第五轮新发现里经决策要实施的两条。第三条（协议名大小写）决定保持现状。
+
+### 修复 — 7.9(g)：Loon 丢弃 Hysteria v1
+
+Loon 的节点类型清单里只有 **Hysteria2**（`nsloon.app/docs/Node/`），本生成器却会把
+统一模型里的 hysteria v1 节点也输出成一条 Loon 读不懂的行。现在
+`FAMILY_CAPS.loon` 加 `hysteria = false`，整条丢弃 —— 与丢弃 wireguard / ssr
+同一约定。**hysteria 2 是各家通用的**，被丢的只有上一代 v1。
+
+顺带把 `surge_config` 的过滤逻辑改成数据驱动：此前是逐协议写死的
+`elseif p == "ssr" and not caps.ssr` / `elseif p == "vless" and not caps.vless`，
+每加一个维度就要再加一条分支，**漏掉的那条默认是「保留」** —— 这正是本条缺陷的
+成因（`hysteria` 从没进过这张表）。现在是 `elseif caps[p] == false`，标一个键即可。
+
+### 修复 — 7.9(h)：`skip-cert-verify` 写 `true` 而不是 `1`
+
+Loon 文档的示例就是 `skip-cert-verify=false`，直接证明 `false` 是合法字面量、
+`true` 同理；而 Surge 手册的 TLS 页只写「Optional, boolean, default: false」，
+两家的文档里都找不到 `1` 这个取值。解析端两种都认，回环不受影响。
+
+### 保持现状 — 7.9(i)：协议名大小写
+
+Loon 文档写 `VMess` / `Hysteria2`（首字母大写），本生成器用小写。无证据显示小写会
+失败（Loon 定位是兼容 Surge 配置，Surge 手册的语法行就是小写），改动面却覆盖全部
+协议 —— 不改。
+
+### 测试
+
+* `tests/protocol_registry_test.lua`：`hysteria` 的丢弃表加 `loon` 一条。
+* `tests/output_formats_test.lua`：新增 (g) 5 条 / (h) 4 条断言（含回环）。
+* 反向验证：两条改动各自改回旧行为，确认测试变红。
+* 全套 **59 个测试文件、0 失败**。
+
+### 本轮新发现（未实施，记录在 LEGACY_ISSUES）
+
+(j) **Surge 家族同样没有 Hysteria v1** —— `manual.nssurge.com/policies/hysteria.html`
+返回 404 而 `hysteria2.html` 存在，手册的协议清单写的也是 "Hysteria 2"。也就是
+Surge / SurgeMac 的 `hysteria` 行同样读不懂。本轮**没有**顺手改 —— (g) 的决策只
+点名了 Loon。测试里有一条断言如实钉住当前行为，实施 (j) 时一并翻转。
+Surfboard 未获证据（其 external-proxy 文档页本轮返回 404）。
+
+## [2.7.2-r6] - Loon / Surge 家族写法按官方文档对齐（LEGACY_ISSUES 7.9）
+
+`docs/LEGACY_ISSUES.md` 第七节 2.7.2 审计新发现的**第五轮**修复：(a)(b)(c)(d)
+全部实施，(e) 保持保守。改动集中在 `output_formats.surge_line`（生成端）与
+`parser_surge.parse_surge_line`（解析端）—— 两端必须成对，否则导出的配置再导入
+回来会**静默丢字段**。
+
+### 修复 — 7.9(a)：Loon 的 TLS 开关是 `over-tls`，Trojan 例外
+
+Loon 文档（`nsloon.app/docs/Node/`）通篇用 `over-tls=true`，从没把 `tls` 列为
+它的别名；本生成器此前对 Loon 也写 Surge 的 `tls=true`。若 Loon 忽略它，vmess /
+vless / trojan 会按明文连 —— 包括 Reality 节点（公钥写了、TLS 标志却没生效）。
+
+```lua
+local tls_flag = is_loon and "over-tls=true" or "tls=true"
+```
+
+**Trojan 反过来**：Loon 文档的明文与 Reality 两条示例都**没有**任何 TLS 键
+（Trojan 本身建立在 TLS 之上），所以 Loon 的 trojan 行整个不写 TLS 参数。
+Surge 家族的 `tls=true` 是文档要求的，保持不变。
+
+### 修复 — 7.9(b)：Loon 的 UDP 参数是 `udp`
+
+Loon 文档每个示例都写 `udp=true`，`udp-relay` 一次都没出现。Surge 家族仍用
+`udp-relay=true`。
+
+### 修复 — 7.9(c)：Surge 家族补上 vmess 的 `encrypt-method`
+
+Surge 手册的 vmess 页有具名参数 `encrypt-method`，取值只有 `aes-128-gcm`
+（默认）与 `chacha20-ietf-poly1305`。本生成器此前只写 `username=`，于是 cipher 是
+chacha20 的节点被 Surge 按默认的 `aes-128-gcm` 去连 —— **静默用错算法**。新增
+`SURGE_VMESS_CIPHER` 做拼写映射（模型写 `chacha20-poly1305`，客户端写
+`chacha20-ietf-poly1305`）。映射不到的取值（`zero` / `none` / `auto` /
+`aes-128-cfb`）不写该参数、节点保留。
+
+### 修复 — 7.9(d)：Loon 的 ss / ssr / hysteria2 凭据是位置参数
+
+```
+Shadowsocks,服务器,端口,加密方式,"密码"
+ShadowsocksR,服务器,端口,加密方式,"密码",protocol=…,obfs=…
+Hysteria2,服务器,端口,"密码"
+```
+
+此前一律写具名的 `encrypt-method=` / `password=` —— 落在 Loon 的语法里就是第 4、
+5 个位置参数各拿到一串 `key=value` 文本，加密方式解析不出来、密码也不再是密码，
+节点必然连不上。ssr 的 `protocol=` / `obfs=` 及其参数仍是具名。
+
+### 同步修改解析端（并修掉一个既有缺陷）
+
+`parse_surge_line` 补上位置参数提取，保住「Loon 输出 → 导入」回环。其中
+**SSR 此前根本没有取字段的分支** —— 不论哪种写法导入，加密方式、密码、协议插件、
+混淆方式全是 nil，节点带着空凭据进入统一模型，导出时再被静默丢掉。这是本轮顺带
+修掉的既有缺陷，不是 (d) 引入的。
+
+### 保持保守 — 7.9(e)
+
+值里含英文逗号时仍按「整条丢弃」处理。Loon 的引号按文档确实能保住逗号，但本行的
+具名参数一律不带引号，同一行混用两种约定会让「哪个值被包裹」变成依赖客户端实现的
+行为。已加断言钉住这个选择。
+
+### 测试
+
+* `tests/ssr_test.lua`：`loon encrypt-method` 一条改为断言位置参数写法，新增 9 条
+  Loon 输出 → 导入回环断言。
+* `tests/output_formats_test.lua`：新增 7.9 专节 24 条断言。
+* 反向验证：逐条把代码改回旧行为，确认测试变红（3 / 2 / 2 / 2 / 5 / 1 / 1 条 FAIL），
+  还原后全部 PASS。
+* 全套 **59 个测试文件、0 失败**。
+
+### 本轮新发现（未实施，记录在 LEGACY_ISSUES）
+
+(g) Loon 的节点类型清单里没有 Hysteria v1，本生成器仍会输出 `hysteria` 行；
+(h) `skip-cert-verify=1` 这个取值两家文档都没写；(i) 协议名大小写（Loon 文档用
+首字母大写，本生成器用小写）。三条都只记录、不动代码。
+
 ## [2.7.2-r5] - 后端错误串 msgid 化（LEGACY_ISSUES 7.7）
 
 `docs/LEGACY_ISSUES.md` 第七节 2.7.2 审计新发现的**第四轮**修复。

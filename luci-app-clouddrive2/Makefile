@@ -1,19 +1,17 @@
-
-# Copyright (C) 2016 Openwrt.org
+# SPDX-License-Identifier: GPL-2.0-only
 #
-# This is free software, licensed under the Apache License, Version 2.0 .
+# Copyright (C) 2024-2026 OpenWrt.org
 #
-
 
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI support for CloudDrive2
-LUCI_DEPENDS:=+clouddrive2
+LUCI_DEPENDS:=+luci-base +clouddrive2
 LUCI_PKGARCH:=all
 
-PKG_NAME:=luci-app-clouddrive2
-PKG_VERSION:=1
-PKG_RELEASE:=1
+define Build/Prepare/luci-app-clouddrive2
+	chmod 0755 $(PKG_BUILD_DIR)/root/usr/libexec/*
+endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
 

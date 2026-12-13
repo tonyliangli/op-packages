@@ -101,6 +101,16 @@ if grep -Fq 'SmartSafeHub 관리 화면과 관련 소프트웨어의 새 버전�
 	fail 'management software card must not keep the long wrapping description'
 fi
 
+# The newest note must be labeled honestly when older notes are unavailable.
+grep -Fq 'const latestReleaseNoteOnly = Boolean(' "$UPDATES_CARD" || \
+  fail 'release notes must distinguish a newest-only fallback from complete history'
+grep -Fq 'data.releaseNotes[0]?.version === currentPackage.availableVersion' "$UPDATES_CARD" || \
+  fail 'newest-only release note label must match the actual available version'
+grep -Fq '최신 릴리즈 노트' "$UPDATES_CARD" || \
+  fail 'release note fallback must label the newest entry'
+grep -Fq '이전 버전의 변경 사항은 생략되었을 수 있습니다.' "$UPDATES_CARD" || \
+  fail 'newest-only release note must disclose omitted prior changes'
+
 # Manual firmware safety guidance should use the full card width on desktop and avoid an orphaned second line.
 grep -Fq 'class="mt-0 mb-4 text-xs leading-5 text-slate-500 lg:whitespace-nowrap"' "$FIRMWARE_CARD" || \
 	fail 'manual firmware safety guidance must stay on one line in the desktop layout'
@@ -412,6 +422,16 @@ grep -Fq '빌드 ID {data.release.buildId}' "$FIRMWARE_CARD" || \
 	fail 'available firmware version must keep build_id as secondary diagnostic identity'
 grep -Fq "펌웨어 {data.release.version || '미확인'} · {formatBytes(data.release.sysupgrade.sizeBytes)}" "$FIRMWARE_CARD" || \
 	fail 'available firmware details must show product firmware version and image size without OpenWrt base metadata'
+grep -Fq 'data-section="firmware-bundled-software-chip"' "$FIRMWARE_CARD" || \
+	fail 'available firmware summary must expose the bundled management-software version near the release badge'
+grep -Fq '관리 SW' "$FIRMWARE_CARD" || \
+	fail 'firmware bundled management-software chip must use a compact Korean label'
+if grep -Fq '선택한 주기에 새 관리 소프트웨어 버전을 확인합니다.' "$UPDATES_CARD"; then
+	fail 'automatic update check card must not keep the redundant helper sentence'
+fi
+if grep -Fq '새 버전이 있으면 지정한 시각에 자동으로 설치합니다.' "$UPDATES_CARD"; then
+	fail 'automatic update install card must not keep the redundant helper sentence'
+fi
 if grep -Fq "펌웨어 {data.release.version || '미확인'} · OpenWrt" "$FIRMWARE_CARD"; then
 	fail 'available firmware summary must not expose the OpenWrt base version'
 fi
@@ -525,8 +545,9 @@ grep -Fq 'window.location.reload();' "$FIRMWARE_HOOK" || \
 if grep -Fq '시스템 상태' "$UPDATE_PAGE" || grep -Fq '시스템 관리' "$UPDATE_PAGE"; then
 	fail 'update page must not mix system status or management controls'
 fi
-grep -Fq '시스템 상태' "$SETTINGS_PAGE" || \
-	fail 'settings page must own system status'
+if grep -Fq 'label="Firmware"' "$SETTINGS_PAGE"; then
+	fail 'system summary cards should live only on dashboard'
+fi
 grep -Fq '시스템 관리' "$SETTINGS_PAGE" || \
 	fail 'settings page must own system management actions'
 

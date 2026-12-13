@@ -6,8 +6,59 @@ START=50
 
 USE_PROCD=1
 
-. /usr/lib/unbound/iptools.sh
 . /lib/functions/network.sh
+. /usr/lib/mptcp/init_helpers.sh
+
+# Was sourced from /usr/lib/unbound/iptools.sh, which only unbound-daemon
+# ships: without unbound the "." aborted the whole script (no MPTCP setup at
+# all), so the one function used here is kept as its own copy.
+valid_subnet4() {
+	case "$1" in
+		169"."254"."*) echo "not" ;;
+		127"."*) echo "not" ;;
+		0"."*) echo "not" ;;
+		255"."*) echo "not" ;;
+		25[0-4]"."[0-9]*) echo "ok" ;;
+		2[0-4][0-9]"."[0-9]*) echo "ok" ;;
+		1[0-9][0-9]"."[0-9]*) echo "ok" ;;
+		[0-9][0-9]"."[0-9]*) echo "ok" ;;
+		[0-9]"."[0-9]*) echo "ok" ;;
+		*) echo "not" ;;
+	esac
+}
+
+# Most subflows and accepted ADD_ADDR per connection: x86_64 routers
+# aggregate up to 16 WANs, the others 8
+case "$(uname -m)" in
+	x86_64) MPTCP_LIMIT_MAX=16 ;;
+	*) MPTCP_LIMIT_MAX=8 ;;
+esac
+
+# An MPTCP limit as the kernel takes it: a number from 0 to $3 (default
+# MPTCP_LIMIT_MAX), $2 when $1 is not a number
+_mptcp_limit() {
+	local max="${3:-${MPTCP_LIMIT_MAX:-8}}"
+	case "$1" in
+		''|*[!0-9]*) echo "$2" ;;
+		?|??) if [ "$1" -gt "$max" ]; then echo "$max"; else echo "$1"; fi ;;
+		*) echo "$max" ;;
+	esac
+}
+
+# Persist the sysctl $1=$2 in zzz_openmptcprouter.conf. procd reloads mptcp on
+# every interface event, and "sed -i" rewrote the file on flash each time,
+# the value unchanged: it is only edited when a line of that key differs.
+_sysctl_conf_set() {
+	local conf=/etc/sysctl.d/zzz_openmptcprouter.conf
+	if grep -q "^$1=" "$conf" 2>/dev/null && ! grep "^$1=" "$conf" | grep -qvx "$1=$2"; then
+		return 0
+	fi
+	if grep -q "$1" "$conf" 2>/dev/null; then
+		sed -i "s:^$1=[0-1]*:$1=$2:" "$conf"
+	else
+		echo "$1=$2" >> "$conf"
+	fi
+}
 
 restart_scheduler_dependent_services() {
 	local proxy vpn
@@ -29,6 +80,54 @@ restart_scheduler_dependent_services() {
 		glorytun_tcp) /etc/init.d/glorytun restart >/dev/null 2>&1 ;;
 	esac
 	logger -t "MPTCP" "Scheduler changed, restarted proxy=${proxy:-none} vpn=${vpn:-none} (vpn restart skipped unless TCP-based)"
+}
+
+# Register the BPF scheduler $1 when /usr/share/bpf/scheduler has an object
+# for it, unless that object is what is registered already.
+#
+# This ran on every global reload, and procd reloads mptcp on every interface
+# event: all schedulers were unregistered and the selected one registered
+# again, so the verifier ran each time and, until it was done, the configured
+# scheduler did not exist. The connections opened in that window got the
+# default scheduler for their whole life (mptcp_init_sched()). It is now only
+# done when the scheduler is not registered, when another one was selected
+# or when its object changed (an upgrade).
+_mptcp_bpf_scheduler() {
+	local sched="$1" pin_dir="/sys/fs/bpf/mptcp" state="/var/state/mptcp-bpf-scheduler"
+	local obj="/usr/share/bpf/scheduler/mptcp_${1}.o" stamp="" pin reg_err
+	[ -f "$obj" ] && stamp="$sched $(md5sum "$obj" 2>/dev/null | cut -d' ' -f1)"
+	if [ -n "$stamp" ] && [ "$(cat "$state" 2>/dev/null)" = "$stamp" ]; then
+		case " $(cat /proc/sys/net/mptcp/available_schedulers 2>/dev/null) " in
+			*" $sched "*) return 0 ;;
+		esac
+	fi
+	mkdir -p "$pin_dir"
+	# Deleting the pinned link is what unregisters a scheduler; bpftool's
+	# "unregister" takes a map id or name, never a pinned path, so
+	# `unregister pinned "$pin"` exited 255 on a usage error and the
+	# `&& rm -f` behind it never ran. Pins then accumulated, every
+	# scheduler ever selected stayed registered, and re-registering
+	# a rebuilt object failed with "File exists" -- silently, since
+	# the output was discarded, so the router kept running the OLD
+	# program after an upgrade shipped a fixed one.
+	for pin in "$pin_dir"/*; do
+		[ -e "$pin" ] || continue
+		rm -f "$pin"
+	done
+	rm -f "$state"
+	[ -n "$stamp" ] || return 0
+	mkdir -p "${state%/*}"
+	if reg_err="$(bpftool struct_ops register "$obj" "$pin_dir/" 2>&1)"; then
+		echo "$stamp" > "$state"
+	else
+		logger -t "MPTCP" "Failed to register BPF scheduler $obj: $reg_err"
+		# When a scheduler of that name is still registered (bpftool can't
+		# unregister one on every kernel), it is used as it is: retrying on
+		# every reload only repeated this error.
+		case " $(cat /proc/sys/net/mptcp/available_schedulers 2>/dev/null) " in
+			*" $sched "*) echo "$stamp" > "$state" ;;
+		esac
+	fi
 }
 
 global_multipath_settings() {
@@ -59,7 +158,9 @@ global_multipath_settings() {
 	config_get mptcp_pm_type globals mptcp_pm_type "0"
 	config_get mptcp_allow_join_initial_addr_port globals mptcp_allow_join_initial_addr_port "1"
 	config_get mptcp_close_timeout globals mptcp_close_timeout "60"
-	config_get mptcp_blackhole_timeout globals mptcp_blackhole_timeout "3600"
+	# 0 as in uci-defaults and the LuCI form: OMR keeps MPTCP on behind a
+	# middlebox that drops its options rather than disabling it for an hour
+	config_get mptcp_blackhole_timeout globals mptcp_blackhole_timeout "0"
 	config_get mptcp_syn_retrans_before_tcp_fallback globals mptcp_syn_retrans_before_tcp_fallback "2"
 	
 	[ "$multipath" = "enable" ] && multipath_status=1
@@ -67,11 +168,7 @@ global_multipath_settings() {
 	# Global MPTCP configuration
 	if [ -f /proc/sys/net/mptcp/mptcp_enabled ]; then
 		sysctl -qew net.mptcp.mptcp_enabled="$multipath_status"
-		if grep -q net.mptcp.mptcp_enabled /etc/sysctl.d/zzz_openmptcprouter.conf; then
-			sed -i "s:^net.mptcp.mptcp_enabled=[0-1]*:net.mptcp.mptcp_enabled=${multipath_status}:" /etc/sysctl.d/zzz_openmptcprouter.conf
-		else
-			echo "net.mptcp.mptcp_enabled=${multipath_status}" >> /etc/sysctl.d/zzz_openmptcprouter.conf
-		fi
+		_sysctl_conf_set net.mptcp.mptcp_enabled "$multipath_status"
 		[ -z "$mptcp_path_manager" ] || sysctl -qew net.mptcp.mptcp_path_manager="$mptcp_path_manager"
 		if [ -n "$mptcp_scheduler" ]; then
 			local prev_sched="$(cat /proc/sys/net/mptcp/mptcp_scheduler 2>/dev/null)"
@@ -92,12 +189,15 @@ global_multipath_settings() {
 		[ -z "$mptcp_version" ] || sysctl -qew net.mptcp.mptcp_version="$mptcp_version"
 	elif [ -f /proc/sys/net/mptcp/enabled ]; then
 		sysctl -qew net.mptcp.enabled="$multipath_status"
-		if grep -q net.mptcp.enabled /etc/sysctl.d/zzz_openmptcprouter.conf; then
-			sed -i "s:^net.mptcp.enabled=[0-1]*:net.mptcp.enabled=${multipath_status}:" /etc/sysctl.d/zzz_openmptcprouter.conf
-		else
-			echo "net.mptcp.enabled=${multipath_status}" >> /etc/sysctl.d/zzz_openmptcprouter.conf
-		fi
-		ip mptcp limits set add_addr_accepted $mptcp_add_addr_accepted subflows $mptcp_subflows >/dev/null 2>&1
+		_sysctl_conf_set net.mptcp.enabled "$multipath_status"
+		# The kernel refuses the whole command when one limit is above its
+		# maximum, so a single value too high left both limits at whatever
+		# they were. That maximum is 8 on a kernel without the 64 limits
+		# backport: retry within it there.
+		mptcp_add_addr_accepted="$(_mptcp_limit "$mptcp_add_addr_accepted" 1)"
+		mptcp_subflows="$(_mptcp_limit "$mptcp_subflows" 3)"
+		ip mptcp limits set add_addr_accepted $mptcp_add_addr_accepted subflows $mptcp_subflows >/dev/null 2>&1 || \
+			ip mptcp limits set add_addr_accepted "$(_mptcp_limit "$mptcp_add_addr_accepted" 1 8)" subflows "$(_mptcp_limit "$mptcp_subflows" 3 8)" >/dev/null 2>&1
 		# The subflow limit decides how many socket buffers one MPTCP connection
 		# can hold open at once, and they all draw on the same net.ipv4.tcp_mem
 		# pool, so re-run the sizing now that the limit is known. Cheap and
@@ -108,6 +208,22 @@ global_multipath_settings() {
 		[ -z "$mptcp_checksum" ] || sysctl -qew net.mptcp.checksum_enabled="$mptcp_checksum"
 		[ -z "$mptcp_stale_loss_cnt" ] || sysctl -qew net.mptcp.stale_loss_cnt="$mptcp_stale_loss_cnt"
 		[ -z "$mptcp_pm_type" ] || sysctl -qew net.mptcp.pm_type="$mptcp_pm_type"
+		# net.mptcp.path_manager and pm_type are two views of the same
+		# setting: the kernel sets one when the other is written. pm_type
+		# chooses between "kernel" and "userspace" (its absent value must
+		# stay in-kernel, #4349), so path_manager is only written for another
+		# path manager the kernel registers (a BPF one).
+		if [ -n "$mptcp_path_manager" ] && [ -f /proc/sys/net/mptcp/path_manager ]; then
+			case "$mptcp_path_manager" in
+				kernel|userspace) ;;
+				*)
+					case " $(cat /proc/sys/net/mptcp/available_path_managers 2>/dev/null) " in
+						*" $mptcp_path_manager "*) sysctl -qew net.mptcp.path_manager="$mptcp_path_manager" ;;
+						*) logger -t "MPTCP" "Path manager '$mptcp_path_manager' is not available (kernel offers: $(cat /proc/sys/net/mptcp/available_path_managers 2>/dev/null))" ;;
+					esac
+					;;
+			esac
+		fi
 		[ -z "$mptcp_allow_join_initial_addr_port" ] || sysctl -qew net.mptcp.allow_join_initial_addr_port="$mptcp_allow_join_initial_addr_port"
 		[ -z "$mptcp_close_timeout" ] || sysctl -qew net.mptcp.close_timeout="$mptcp_close_timeout"
 		[ -z "$mptcp_syn_retrans_before_tcp_fallback" ] || sysctl -qew net.mptcp.syn_retrans_before_tcp_fallback="$mptcp_syn_retrans_before_tcp_fallback"
@@ -115,29 +231,17 @@ global_multipath_settings() {
 		if [ -n "$mptcp_scheduler" ]; then
 			local sched="${mptcp_scheduler#mptcp_}"; sched="${sched%.o}"
 			local prev_sched="$(cat /proc/sys/net/mptcp/scheduler 2>/dev/null)"
-			if [ -d /usr/share/bpf/scheduler ]; then
-				local pin_dir="/sys/fs/bpf/mptcp"
-				mkdir -p "$pin_dir"
-				# Unregister any previously pinned struct_ops to avoid conflicts.
-				# Deleting the pinned link is what unregisters it; bpftool's
-				# "unregister" takes a map id or name, never a pinned path, so
-				# `unregister pinned "$pin"` exited 255 on a usage error and the
-				# `&& rm -f` behind it never ran. Pins then accumulated, every
-				# scheduler ever selected stayed registered, and re-registering
-				# a rebuilt object failed with "File exists" -- silently, since
-				# the output was discarded, so the router kept running the OLD
-				# program after an upgrade shipped a fixed one.
-				for pin in "$pin_dir"/*; do
-					[ -e "$pin" ] || continue
-					rm -f "$pin"
-				done
-				local obj="/usr/share/bpf/scheduler/mptcp_${sched}.o"
-				if [ -f "$obj" ]; then
-					local reg_err
-					reg_err="$(bpftool struct_ops register "$obj" "$pin_dir/" 2>&1)" || \
-						logger -t "MPTCP" "Failed to register BPF scheduler $obj: $reg_err"
-				fi
-			fi
+			# The name becomes the path of the object registered below, so
+			# only a plain name is taken: with "/" and ".." in it (the rpcd
+			# API wrote any string) it could point outside of
+			# /usr/share/bpf/scheduler.
+			case "$sched" in
+				''|*[!A-Za-z0-9_]*)
+					logger -t "MPTCP" "Invalid scheduler name '$mptcp_scheduler', using 'default'"
+					sched="default"
+					;;
+			esac
+			[ -d /usr/share/bpf/scheduler ] && _mptcp_bpf_scheduler "$sched"
 			# Only a scheduler the kernel lists can be set. A legacy name left
 			# in uci ('blest' from the v0.9x defaults is not a 6.x scheduler)
 			# or a BPF object that failed to register makes the sysctl fail;
@@ -162,6 +266,15 @@ global_multipath_settings() {
 		fi
 	fi
 	[ -z "$congestion" ] || sysctl -qew net.ipv4.tcp_congestion_control="$congestion"
+	# BBRv3 loss threshold in 1/256, a parameter of OMR's kernel patch: unset
+	# puts the kernel default (5 = 2%) back. openmptcprouter-vps sends it to
+	# the VPS, which sends the download.
+	if [ -w /sys/module/tcp_bbr/parameters/loss_thresh ]; then
+		local bbr_loss_thresh
+		config_get bbr_loss_thresh globals bbr_loss_thresh "5"
+		echo "$bbr_loss_thresh" 2>/dev/null > /sys/module/tcp_bbr/parameters/loss_thresh || \
+			logger -t "MPTCP" "Invalid BBR loss threshold '$bbr_loss_thresh' (1-255)"
+	fi
 }
 
 interface_macaddr_count() {
@@ -171,31 +284,48 @@ interface_macaddr_count() {
 	[ "$macaddr" = "$dmacaddr" ] && [ "${intf%.*}" = "$intf" ] && nbmac=$((nbmac+1))
 }
 
+# procd reloads this init on every interface event. A "uci commit" writes
+# the whole pending delta of the config, other processes' staged changes
+# included (openmptcprouter-vps's uncommitted token went to flash on each
+# reload), so an option is only set when it differs, and a config is only
+# committed when this run changed it.
+_mptcp_uci_set() {
+	[ "$(uci -q get "$1")" = "$2" ] && return 0
+	uci -q set "$1=$2"
+	_mptcp_uci_changed="$_mptcp_uci_changed ${1%%.*}"
+}
+
+_mptcp_uci_delete() {
+	uci -q get "$1" >/dev/null || return 0
+	uci -q delete "$1"
+	_mptcp_uci_changed="$_mptcp_uci_changed ${1%%.*}"
+}
+
+_mptcp_uci_commit() {
+	case " $_mptcp_uci_changed " in
+		*" $1 "*) uci -q commit "$1" ;;
+	esac
+}
+
 interface_max_metric() {
 	local config="$1"
 	case "$1" in
 		omrvpn)
-			uci -q batch <<-EOF >/dev/null
-				set network.${config}.metric=1500
-				set network.${config}.ip4table=1500
-				set network.${config}.ip6table=61500
-				commit network
-				set openmptcprouter.${config}.metric=1500
-				commit openmptcprouter
-			EOF
+			_mptcp_uci_set network.${config}.metric 1500
+			_mptcp_uci_set network.${config}.ip4table 1500
+			_mptcp_uci_set network.${config}.ip6table 61500
+			_mptcp_uci_set openmptcprouter.${config}.metric 1500
 			;;
 		omr6in4)
-			uci -q batch <<-EOF >/dev/null
-				set network.${config}.metric=1201
-				set network.${config}.ip4table=1201
-				set network.${config}.ip6table=61201
-				commit network
-				set openmptcprouter.${config}.metric=1201
-				commit openmptcprouter
-			EOF
+			_mptcp_uci_set network.${config}.metric 1201
+			_mptcp_uci_set network.${config}.ip4table 1201
+			_mptcp_uci_set network.${config}.ip6table 61201
+			_mptcp_uci_set openmptcprouter.${config}.metric 1201
 			;;
 		lan)
-			sed -i 's:50 lan:9999 lan:g' /etc/iproute2/rt_tables
+			# only when needed: this runs on every reload, sed -i writes flash
+			grep -q '50 lan' /etc/iproute2/rt_tables 2>/dev/null && \
+				sed -i 's:50 lan:9999 lan:g' /etc/iproute2/rt_tables
 			;;
 		loopback)
 			;;
@@ -241,14 +371,101 @@ _root_qdisc_managed_elsewhere() {
 	# qdisc (throttle action, daily-budget speed limit); nothing else in OMR
 	# installs tbf. Replacing it with fq lifted the quota's speed limit until
 	# the daemon's next poll -- on every ifup hotplug / tracker status change.
+	# luci-app-eqos per-client speed limits: an htb root with handle e0:
 	case "$(tc qdisc show dev "$dev" root 2>/dev/null)" in
-		"qdisc tbf "*) return 0 ;;
+		"qdisc tbf "*|"qdisc htb e0: "*) return 0 ;;
 	esac
 	return 1
 }
 
+# Delete the pref 0 rules of the routing table $2 ("-4"/"-6" in $1) other
+# than "from $3" and "oif $4", the two added below. The rules of a previous
+# address or device of the WAN were never removed: the delete looked for
+# " <id> " in "ip rule show", whose lines end with "lookup <id>", so every new
+# address (each IPv6 prefix change) left one more rule behind. Only pref 0
+# is looked at: netifd's rules for the same table and the fwmark ones are not
+# ours, and deleting them by table alone took those too.
+_prune_wan_rules() {
+	local family="$1" table="$2" from="$3" dev="$4" sel
+	ip $family rule show pref 0 table "$table" 2>/dev/null | \
+		awk -v t="$table" '$1 == "0:" && $(NF-1) == "lookup" && $NF == t {
+			# "[detached]" (device gone) is shown, not part of the selector
+			$1 = ""; $(NF-1) = ""; $NF = ""
+			for (i = 2; i < NF - 1; i++) if ($i ~ /^\[/) $i = ""
+			print }' | \
+		while read -r sel; do
+			[ -n "$from" ] && [ "$sel" = "from $from" ] && continue
+			[ "$sel" = "from all oif $dev" ] && continue
+			ip $family rule del pref 0 $sel table "$table" >/dev/null 2>&1
+		done
+}
+
+# Delete the routes of the routing table $2 ("-4"/"-6" in $1) that were added
+# here for the device $3 and are not among the ones added again below ($4...),
+# the network and gateway routes of a previous address. This replaces
+# "ip route flush <id>", which took the id for a destination: it flushed
+# <id>.0.0.0/8 from the main table and never touched the WAN's own. Only routes
+# added without a protocol (proto boot) on that device are looked at, so
+# netifd's routes and omr-tracker's "unreachable default" are kept, and
+# add_route puts the ones of the uci route sections back afterwards. A route
+# deleted although it is wanted (another spelling of the same prefix) is only
+# missing until the "ip route replace" that follows.
+_prune_wan_routes() {
+	local family="$1" table="$2" dev="$3" dst rest keep
+	shift 3
+	ip $family route show table "$table" dev "$dev" proto boot 2>/dev/null | \
+		while read -r dst rest; do
+			[ -n "$dst" ] || continue
+			for keep in default "$@"; do
+				keep="${keep%/32}"; keep="${keep%/128}"
+				[ "$keep" = "$dst" ] && continue 2
+			done
+			ip $family route del "$dst" dev "$dev" proto boot table "$table" >/dev/null 2>&1
+		done
+}
+
+# config_foreach callback: device_section is the "config device" section of
+# the device $2
+_find_device_section() {
+	local name
+	config_get name "$1" name
+	[ -n "$name" ] && [ "$name" = "$2" ] && device_section="$1"
+}
+
+# config_foreach callback: _multipath_dev_found is set when the interface $1,
+# not $3, is in MPTCP (on, master or backup) on the device $2
+_check_multipath_device() {
+	local sec="$1" dev="$2" self="$3" mode disabled sdev
+	[ "$sec" = "$self" ] && return 0
+	[ -n "$_multipath_dev_found" ] && return 0
+	case "$sec" in *_6) return 0 ;; esac
+	config_get disabled "$sec" disabled
+	[ "$disabled" = "1" ] && return 0
+	config_get mode "$sec" multipath
+	[ -n "$mode" ] || mode="$(uci -q get openmptcprouter.${sec}.multipath)"
+	case "$mode" in on|master|backup) ;; *) return 0 ;; esac
+	network_get_device sdev "$sec"
+	[ -z "$sdev" ] && network_get_physdev sdev "$sec"
+	[ -z "$sdev" ] && sdev=$(ifstatus "$sec" | jsonfilter -q -e '@["l3_device"]')
+	[ -z "$sdev" ] && config_get sdev "$sec" ifname
+	case "$sdev" in *@*) sdev=$(ifstatus "$sec" | jsonfilter -q -e '@["device"]') ;; esac
+	[ -n "$sdev" ] && [ "$sdev" = "$dev" ] && _multipath_dev_found=1
+	return 0
+}
+
+# Whether another interface than $2 has MPTCP on the device $1. A second
+# interface on a WAN's device (a wan6 on @wan2, a static alias) is "off"
+# itself, and turning MPTCP off for it removed the WAN's endpoints on every
+# reload: until the WAN's own turn put them back, or for good when the WAN
+# came first.
+_device_used_by_multipath() {
+	_multipath_dev_found=""
+	config_foreach _check_multipath_device interface "$1" "$2"
+	[ -n "$_multipath_dev_found" ]
+}
+
 interface_multipath_settings() {
-	local mode iface proto metric ip4table qdisc
+	local mode iface proto metric ip4table qdisc device_section
 	local config="$1"
 	local intf="$2"
 	# DHCPv6 companion interfaces (<intf>_6) share the parent's device:
@@ -267,6 +484,17 @@ interface_multipath_settings() {
 	config_get txqueuelen "$config" txqueuelen
 	config_get qdisc "$config" qdisc
 	case "$iface" in *@*) iface=$(ifstatus "$config" | jsonfilter -q -e '@["device"]') ;; esac
+	# LuCI's device dialog writes the qdisc, the TX queue length and the
+	# offloads to the "config device" section of the device: only the
+	# interface's own options were read, so those were never applied and the
+	# queue length was put back to 1000 over the one netifd had set. The
+	# device's value wins, the interface's is the fallback.
+	device_section=""
+	[ -n "$iface" ] && config_foreach _find_device_section device "$iface"
+	[ -n "$device_section" ] && {
+		config_get txqueuelen "$device_section" txqueuelen "$txqueuelen"
+		config_get qdisc "$device_section" qdisc "$qdisc"
+	}
 	if [ "$(uci -q get openmptcprouter.${config}.metric)" = "" ] || [ "$(uci -q get openmptcprouter.${config}.metric)" = "1" ]; then
 		count=$((count+1))
 		metric=$count
@@ -284,10 +512,10 @@ interface_multipath_settings() {
 #		metric="9998"
 	fi
 	config_set "$config" metric $metric
-	uci -q set network.${config}.metric=$metric
-	uci -q set network.${config}.ip4table=$metric
-	uci -q set network.${config}.ip6table=6$metric
-	uci -q set openmptcprouter.${config}.metric=$metric
+	_mptcp_uci_set network.${config}.metric "$metric"
+	_mptcp_uci_set network.${config}.ip4table "$metric"
+	_mptcp_uci_set network.${config}.ip6table "6$metric"
+	_mptcp_uci_set openmptcprouter.${config}.metric "$metric"
 	config_get mode "$config" multipath
 	config_get disabled "$config" disabled
 	[ "$disabled" = "1" ] && mode="off"
@@ -297,7 +525,8 @@ interface_multipath_settings() {
 	[ -n "$iface" ] && {
 		local offload val
 		for offload in gro gso lro ufo tso; do
-			val=$(uci -q get network.${config}.${offload})
+			config_get val "$config" "$offload"
+			[ -n "$device_section" ] && config_get val "$device_section" "$offload" "$val"
 			[ "$val" = "1" ] && ethtool -K $iface $offload on >/dev/null 2>&1
 			[ "$val" = "0" ] && ethtool -K $iface $offload off >/dev/null 2>&1
 		done
@@ -310,7 +539,7 @@ interface_multipath_settings() {
 		mode="$(uci -q get openmptcprouter.${config}.multipath)"
 		[ -n "$mode" ] && {
 			logger -t "MPTCP" "No multipath setting for $config, restoring $mode from openmptcprouter config"
-			uci -q set network.${config}.multipath="$mode"
+			_mptcp_uci_set network.${config}.multipath "$mode"
 		}
 	}
 	[ "$mode" = "" ] && {
@@ -319,22 +548,24 @@ interface_multipath_settings() {
 		[ "$config" = "omr6in4" ] && mode="off"
 		[ "$mode" = "" ] && mode="off"
 		logger -t "MPTCP" "Multipath not defined for $config set to $mode"
-		uci -q set network.${config}.multipath="$mode"
-		uci -q set openmptcprouter.${config}.multipath="$mode"
+		_mptcp_uci_set network.${config}.multipath "$mode"
+		_mptcp_uci_set openmptcprouter.${config}.multipath "$mode"
 	}
 	[ "$mode" != "off" ] && {
-		# LRO, TSO and UFO break MPTCP packets scheduling, always disable them on multipath interfaces
+		# LRO and UFO break MPTCP packets scheduling, disable them on multipath interfaces.
+		# TSO is left as set (tso option, driver default otherwise): MPTCP works with it, and
+		# without it a small CPU can't send at gigabit speed.
 		[ -n "$iface" ] && {
-			for offload in lro tso ufo; do
+			for offload in lro ufo; do
 				ethtool -K $iface $offload off >/dev/null 2>&1
 			done
 		}
 		[ -n "$mptcpintf" ] && mptcpintf="$mptcpintf $iface"
 		[ -z "$mptcpintf" ] && mptcpintf="$iface"
 		[ -z "$mptcpmintf" ] && mptcpmintf="$config"
-		uci -q set network.${config}.defaultroute=0
-		uci -q set network.${config}.peerdns=0
-		uci -q delete network.${config}.dns
+		_mptcp_uci_set network.${config}.defaultroute 0
+		_mptcp_uci_set network.${config}.peerdns 0
+		_mptcp_uci_delete network.${config}.dns
 		echo '' > /etc/resolv.conf >/dev/null 2>&1
 	}
 	[ "$mode" = "master" ] && {
@@ -343,14 +574,14 @@ interface_multipath_settings() {
 			logger -t "MPTCP" "Multipath master already set, disable master for $config"
 			mode="on"
 			config_set "$config" multipath "on"
-			uci -q set network.${config}.multipath="on"
-			uci -q set openmptcprouter.${config}.multipath="on"
+			_mptcp_uci_set network.${config}.multipath "on"
+			_mptcp_uci_set openmptcprouter.${config}.multipath "on"
 		else
 			master="$config"
 		fi
 	}
-	uci -q set openmptcprouter.${config}="interface"
-	uci -q set openmptcprouter.${config}.multipath="$mode"
+	_mptcp_uci_set openmptcprouter.${config} "interface"
+	_mptcp_uci_set openmptcprouter.${config}.multipath "$mode"
 
 	config_get macaddr "$config" macaddr ""
 	[ -n "$macaddr" ] && {
@@ -358,7 +589,7 @@ interface_multipath_settings() {
 		config_foreach interface_macaddr_count interface $macaddr
 		[ "$nbmac" != "1" ] && {
 			logger -t "MPTCP" "Duplicate MAC saved, removing"
-			uci -q delete network.${config}.macaddr
+			_mptcp_uci_delete network.${config}.macaddr
 		}
 	}
 
@@ -395,6 +626,13 @@ interface_multipath_settings() {
 		config_get ipaddr $config ipaddr
 		config_get gateway $config gateway
 		config_get netmask $config netmask
+		# ipaddr can be a list in CIDR notation, with no netmask: network
+		# stayed empty and the WAN got no table route, rule or qdisc
+		ipaddr="${ipaddr%% *}"
+		case "$ipaddr" in */*)
+			[ -z "$netmask" ] && netmask="${ipaddr#*/}"
+			ipaddr="${ipaddr%%/*}"
+		;; esac
 		[ -n "$ipaddr" ] && [ -n "$netmask" ] && netmask=`ipcalc.sh $ipaddr/$netmask | sed -n '/PREFIX=/{;s/.*=//;s/ .*//;p;}'`
 		[ -n "$ipaddr" ] && [ -n "$netmask" ] && network=`ipcalc.sh $ipaddr/$netmask | sed -n '/NETWORK=/{;s/.*=//;s/ .*//;p;}'`
 	elif [ "$proto" != "gre" ]; then
@@ -439,9 +677,6 @@ interface_multipath_settings() {
 			delete network.${config}_route_default
 			commit network
 		EOF
-	else
-		ip rule show | grep -q " $id " && ip rule del table $ip4table > /dev/null 2>&1
-		ip route flush $id > /dev/null 2>&1
 	fi
 
 	if [ -n "$gateway" ] && [ -n "$network" ]; then
@@ -471,6 +706,8 @@ interface_multipath_settings() {
 				commit network
 			EOF
 		else
+			_prune_wan_rules -4 "$ip4table" "$ipaddr" "$iface"
+			_prune_wan_routes -4 "$ip4table" "$iface" "$network/$netmask" "$gateway"
 			[ -n "$ipaddr" ] && [ -z "$(ip rule show from $ipaddr table $ip4table)" ] && ip rule add from $ipaddr table $ip4table pref 0
 			[ -z "$(ip rule show oif $iface table $ip4table)" ] && ip rule add oif $iface table $ip4table pref 0
 			ip route replace $network/$netmask dev $iface scope link metric $id $initcwrwnd >/dev/null 2>&1
@@ -519,6 +756,7 @@ interface_multipath_settings() {
 				commit network
 			EOF
 		else
+			_prune_wan_rules -4 "$ip4table" "$ipaddr" "$iface"
 			[ -n "$ipaddr" ] && [ -z "$(ip rule show from $ipaddr table $ip4table)" ] && ip rule add from $ipaddr table $ip4table pref 0
 			[ -z "$(ip rule show oif $iface table $ip4table)" ] && ip rule add oif $iface table $ip4table pref 0
 			ip route replace $network/$netmask dev $iface scope link metric $id $initcwrwnd >/dev/null 2>&1
@@ -582,9 +820,6 @@ interface_multipath_settings() {
 				delete network.${config}_route6_default
 				commit network
 			EOF
-		else
-			ip -6 rule show | grep -q " 6$id " && ip -6 rule del table $ip6table > /dev/null 2>&1
-			ip -6 route flush 6$id > /dev/null 2>&1
 		fi
 		if [ -n "$gateway6" ] && [ -n "$network6" ]; then
 			#echo "gateway6: $gateway6 - network6: $network6 -> ok"
@@ -612,6 +847,8 @@ interface_multipath_settings() {
 					commit network
 				EOF
 			else
+				_prune_wan_rules -6 "$ip6table" "$ip6addr" "$iface"
+				_prune_wan_routes -6 "$ip6table" "$iface" "$network6/$netmask6" "$gateway6"
 				[ -n "$ip6addr" ] && ip -6 rule add from $ip6addr table $ip6table pref 0 >/dev/null 2>&1
 				[ -z "$(ip -6 rule show pref 0 table $ip6table oif $iface)" ] && ip -6 rule add oif $iface table $ip6table pref 0
 				ip -6 route replace $network6/$netmask6 dev $iface scope link metric 6$id $initcwrwnd >/dev/null 2>&1
@@ -640,6 +877,8 @@ interface_multipath_settings() {
 	if [ "$(uci -q get openmptcprouter.settings.force_multipath)" != "0" ] && [ -n "$(ip a show dev $iface | grep inet)" ]; then
 		local tracker_state
 		tracker_state="$(uci -q -P /var/state get openmptcprouter.${config}.state)"
+		# omr-tracker's quality gate keeps a poor WAN in MPTCP as backup only (003-up)
+		[ "$mode" = "on" ] && [ "$(uci -q -P /var/state get openmptcprouter.${config}.quality_backup)" = "1" ] && mode="backup"
 		if [ "$tracker_state" = "down" ] && [ -n "$mode" ] && [ "$mode" != "off" ]; then
 			# omr-tracker still considers this interface down: it only flips state
 			# to "up" once its recovery counter (tries_up) is satisfied, and
@@ -652,13 +891,14 @@ interface_multipath_settings() {
 			# every ifup (discussion #4368). 003-up adds the endpoint back in the
 			# configured mode as soon as the recovery is confirmed (issue #4355).
 			logger -t "MPTCP" "$iface tracker state is down, not adding it to MPTCP ($(multipath $iface))"
-		elif ([ "$mode" = "master" ] || [ "$mode" = "on" ]) && [ -z "$(multipath $iface | grep default)" ]; then
+		elif ([ "$mode" = "master" ] || [ "$mode" = "on" ]) && { [ -z "$(multipath $iface | grep default)" ] || ! multipath -i "$iface" "$id"; }; then
 			logger -t "MPTCP" "Set $iface to $mode from $(multipath $iface)"
 			multipath "$iface" "on" "$id"
-		elif ([ "$mode" = "off" ] || [ -z "$mode" ]) && [ -z "$(multipath $iface | grep deactivated)" ]; then
+		elif ([ "$mode" = "off" ] || [ -z "$mode" ]) && [ -z "$(multipath $iface | grep deactivated)" ] && \
+			! _device_used_by_multipath "$iface" "$config"; then
 			logger -t "MPTCP" "Set $iface to $mode from $(multipath $iface)"
 			multipath "$iface" "$mode" "$id"
-		elif [ "$mode" = "backup" ] && [ -z "$(multipath $iface | grep backup)" ]; then
+		elif [ "$mode" = "backup" ] && { [ -z "$(multipath $iface | grep backup)" ] || ! multipath -i "$iface" "$id"; }; then
 			logger -t "MPTCP" "Set $iface to $mode from $(multipath $iface)"
 			multipath "$iface" "$mode" "$id"
 		fi
@@ -776,6 +1016,7 @@ start_service() {
 	mptcpmintf=""
 	master=""
 	count=0
+	_mptcp_uci_changed=""
 	config_load openmptcprouter
 	config_foreach interface_max_metric interface
 	
@@ -799,18 +1040,20 @@ start_service() {
 		config_foreach add_route6 route6
 		[ -z "$intf" ] && set_multipath
 	
-		# If no master is defined, one interface is defined as master
+		# If the master interface is disabled, another one is set as master.
+		# Not when no interface is set as master: the interfaces then share
+		# the balancing routes evenly, instead of 100 to 1 for a master.
 		if [ "$master" = "" ] && [ -z "$intf" ]; then
 			intfmaster="$mptcpmintf"
-			[ "$intfmaster" != "" ] && [ -z "$(uci -q show network | grep \"multipath='master'\")" ] && {
-				logger -t "MPTCP" "No master multipath defined, setting it to $intfmaster"
-				uci -q set network.${intfmaster}.multipath="master"
-				uci -q set openmptcprouter.${intfmaster}.multipath="master"
+			[ "$intfmaster" != "" ] && mptcp_has_master_multipath && {
+				logger -t "MPTCP" "Master multipath interface disabled, setting it to $intfmaster"
+				_mptcp_uci_set network.${intfmaster}.multipath "master"
+				_mptcp_uci_set openmptcprouter.${intfmaster}.multipath "master"
 			}
 		fi
 	fi
-	[ -n "$(uci -q changes network)" ] && uci -q commit network
-	[ -n "$(uci -q changes openmptcprouter)" ] && uci -q commit openmptcprouter
+	_mptcp_uci_commit network
+	_mptcp_uci_commit openmptcprouter
 	case "$board_name" in
 		*raspberry*) case "$board_name" in *4-model-b*|*5*) ;; *)
 			ethtool --offload eth0 rx off tx off > /dev/null 2>&1
@@ -824,9 +1067,14 @@ start_service() {
 
 stop_service() {
 	local pin_dir="/sys/fs/bpf/mptcp"
+	# Deleting the pinned link unregisters the scheduler, as in
+	# global_multipath_settings: "bpftool struct_ops unregister" takes a map
+	# id or name, not a pinned path, so it failed and the pins were kept.
 	for pin in "$pin_dir"/*; do
-		[ -e "$pin" ] && bpftool struct_ops unregister pinned "$pin" >/dev/null 2>&1 && rm -f "$pin"
+		[ -e "$pin" ] || continue
+		rm -f "$pin"
 	done
+	rm -f /var/state/mptcp-bpf-scheduler
 }
 
 reload_service() {

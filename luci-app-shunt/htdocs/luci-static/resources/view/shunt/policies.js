@@ -1,51 +1,22 @@
 'use strict';
-'require dom';
 'require view';
 'require fs';
 'require ui';
 'require uci';
 'require form';
+'require tools.widgets as widgets';
+'require shunt.common as common';
 
-function handleAction(ev) {
-	if (ev === 'restart') {
-		const map = document.querySelector('.cbi-map');
-
-		return dom.callClassMethod(map, 'save')
-			.then(function () {
-				return Promise.all([
-					uci.changes(),
-					fs.exec('/etc/init.d/shunt', ['running'])
-				]);
-			})
-			.then(function (res) {
-				const pending = res[0] && Object.keys(res[0]).length;
-				const running = res[1] && res[1].code === 0;
-
-				if (pending && running) {
-					L.bind(ui.changes.apply, ui.changes)();
-					return null;
-				}
-
-				if (pending) {
-					return uci.apply().then(function () {
-						if (ui.changes.setIndicator) {
-							ui.changes.setIndicator(0);
-						}
-						return fs.exec_direct('/etc/init.d/shunt', [ev]);
-					});
-				}
-				return fs.exec_direct('/etc/init.d/shunt', [ev]);
-			})
-			.catch(function (e) {
-				ui.addNotification(null,
-					E('p', {}, [_('Apply failed: %s').format(e)]), 'error');
-			});
+// `shunt refresh` re-reads the domain and address files in the running
+// daemon; its output is the count and the issues, worth showing as is.
+// A list file is a bare name under /tmp/shunt or an absolute path.
+function validateFile(section_id, value) {
+	if (value && (/\s/.test(value) || (value.charAt(0) !== '/' && value.indexOf('/') !== -1))) {
+		return _('Expecting a bare file name or an absolute path, without whitespace');
 	}
-	return fs.exec_direct('/etc/init.d/shunt', [ev]);
+	return true;
 }
 
-// `shunt refresh` re-reads the domain files in the running daemon; its
-// output is the count and the issues, worth showing as is.
 function handleRefresh() {
 	return fs.exec('/usr/sbin/shunt', ['refresh'])
 		.then(function (res) {
@@ -113,11 +84,16 @@ return view.extend({
 		o.default = 'route';
 		o.editable = true;
 
-		o = s.option(form.Value, 'interface', _('Interface'),
+		o = s.option(form.DynamicList, 'interface', _('Interface'),
 			_('The device or logical interface this policy routes into. A \
-				netifd name is resolved to its device; any other device name is used as entered.'));
+				netifd name is resolved to its device; any other device name is used as entered. \
+				Several interfaces are used in order: new connections go to the first one that works and move to the next one when it goes down or, with probe targets set, stops answering; running connections stay where they started.'));
 		o.rmempty = false;
 		o.depends('action', 'route');
+		o.textvalue = function (section_id) {
+			const v = L.toArray(this.cfgvalue(section_id));
+			return v.length ? v.join(' › ') : '-';
+		};
 
 		uci.sections('network', 'interface').forEach(function (n) {
 			if (n['.name'] !== 'loopback') {
@@ -159,6 +135,13 @@ return view.extend({
 		o.datatype = 'macaddr';
 		o.modalonly = true;
 
+		o = s.option(widgets.DeviceSelect, 'src_dev', _('Source Devices'),
+			_('Everything arriving on these devices, ORed with the client selectors \
+				above - a whole guest network or VLAN, in IPv4 and IPv6 alike, whatever prefix it gets. Not the router\'s own traffic. For domains, add the device to the observed devices as well.'));
+		o.multiple = true;
+		o.noaliases = true;
+		o.modalonly = true;
+
 		o = s.option(form.MultiValue, 'proto', _('Protocols'),
 			_('Restrict to tcp, udp or both. A port without a protocol covers both.'));
 		o.value('tcp', 'tcp');
@@ -166,7 +149,7 @@ return view.extend({
 		o.modalonly = true;
 
 		o = s.option(form.DynamicList, 'dport', _('Destination Ports'),
-			_('Single ports or ranges like 8000-8080, ANDed with the addresses below.'));
+			_('Single ports or ranges like 8000-8080, ANDed with the addresses below. Ports alone select that traffic from every client.'));
 		o.datatype = 'or(port, portrange)';
 		o.modalonly = true;
 
@@ -174,6 +157,13 @@ return view.extend({
 			_('Destination addresses or prefixes to route into this policy.'));
 		o.datatype = 'ipaddr';
 		o.modalonly = true;
+
+		o = s.option(form.DynamicList, 'dst_file', _('Destination Address Files'),
+			_('Files with one address or prefix per line, IPv4 and IPv6 mixed, \
+				for large published ranges. A bare name lives under /tmp/shunt, an absolute path is used as given. After the file changed, refresh below.'));
+		o.placeholder = 'ranges.txt';
+		o.modalonly = true;
+		o.validate = validateFile;
 
 		o = s.option(form.DynamicList, 'domain', _('Domains'),
 			_('example.com matches that name only, *.example.com matches its \
@@ -185,15 +175,10 @@ return view.extend({
 				community-maintained lists. A bare name lives under /tmp/shunt, an absolute path is used as given. Entries from a file are learned by the DNS observer only, never polled; after the file changed, refresh below.'));
 		o.placeholder = 'community.txt';
 		o.modalonly = true;
-		o.validate = function (section_id, value) {
-			if (value && (/\s/.test(value) || (value.charAt(0) !== '/' && value.indexOf('/') !== -1))) {
-				return _('Expecting a bare file name or an absolute path, without whitespace');
-			}
-			return true;
-		};
+		o.validate = validateFile;
 
 		o = s.option(form.Value, 'gw4', _('IPv4 Gateway Override'),
-			_('Only needed when the gateway discovered from netifd is wrong. \
+			_('Only needed when the gateway discovered from netifd is wrong, and only for a policy with a single interface. \
 				Point to point interfaces need no gateway at all.'));
 		o.datatype = 'ip4addr';
 		o.modalonly = true;
@@ -206,22 +191,26 @@ return view.extend({
 		s.anonymous = true;
 		s.addremove = false;
 		s.render = L.bind(function () {
+			const ro = common.readOnly(m) || null;
+
 			return E('div', { 'class': 'cbi-page-actions' }, [
 				E('button', {
 					'class': 'btn cbi-button cbi-button-positive important',
 					'style': 'float:none',
+					'disabled': ro,
 					'click': ui.createHandlerFn(this, function () {
-						return handleAction('restart');
+						return common.handleAction('restart');
 					})
 				}, [_('Save & Restart')]),
 				' ',
 				E('button', {
 					'class': 'btn cbi-button cbi-button-action',
 					'style': 'float:none',
+					'disabled': ro,
 					'click': ui.createHandlerFn(this, function () {
 						return handleRefresh();
 					})
-				}, [_('Refresh Domain Files')])
+				}, [_('Refresh List Files')])
 			]);
 		});
 

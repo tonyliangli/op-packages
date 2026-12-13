@@ -1,77 +1,125 @@
+# SPDX-License-Identifier: MIT
+
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=meow
+PKG_VERSION:=0.31.1
+PKG_RELEASE:=29
 
-# Upstream release baseline. Bump by hand when meow-rs tags a new release.
-PKG_BASE_VERSION?=0.22.0
+ifeq ($(ARCH),x86_64)
+  MEOW_SOURCE_TYPE:=ipk
+  MEOW_IPK_ARCH:=x86_64
+else ifeq ($(ARCH),aarch64)
+  MEOW_SOURCE_TYPE:=ipk
+  ifneq ($(filter $(ARCH_PACKAGES),aarch64_cortex-a53 aarch64_cortex-a72 aarch64_cortex-a76 aarch64_generic),)
+    MEOW_IPK_ARCH:=$(ARCH_PACKAGES)
+  else
+    MEOW_IPK_ARCH:=aarch64_generic
+  endif
+else ifeq ($(ARCH),arm)
+  MEOW_SOURCE_TYPE:=tar
+  MEOW_RUST_TARGET:=armv7-unknown-linux-musleabihf
+else ifeq ($(ARCH),riscv64)
+  MEOW_SOURCE_TYPE:=tar
+  MEOW_RUST_TARGET:=riscv64gc-unknown-linux-musl
+endif
 
-# PKG_VERSION is rewritten automatically by
-# .github/workflows/sync-upstream.yml from the pinned upstream commit's
-# committer time (UTC, %Y%m%d%H%M). Do not edit this line by hand.
-# All-numeric dotted segments keep the version valid for both package
-# managers:  apk -> meow-0.21.2.202610010430-r1.apk
-#            ipk -> meow_0.21.2.202610010430-1_<arch>.ipk
-PKG_VERSION?=$(PKG_BASE_VERSION).202610030155
-PKG_RELEASE?=1
+ifeq ($(MEOW_SOURCE_TYPE),ipk)
+  PKG_SOURCE:=meow_$(PKG_VERSION)-1_$(MEOW_IPK_ARCH).ipk
+else ifeq ($(MEOW_SOURCE_TYPE),tar)
+  PKG_SOURCE:=meow-v$(PKG_VERSION)-$(MEOW_RUST_TARGET).tar.gz
+endif
+
+ifneq ($(PKG_SOURCE),)
+  PKG_SOURCE_URL:=https://github.com/meow-rs/meow-rs/releases/download/v$(PKG_VERSION)/
+  PKG_HASH:=skip
+endif
+
+PKG_MAINTAINER:=Max Lv <max.c.lv@gmail.com>
+PKG_LICENSE:=MIT
 
 include $(INCLUDE_DIR)/package.mk
-
-PKG_MAINTAINER:=Independent meow OpenWrt package <noreply@example.invalid>
 
 define Package/meow
   SECTION:=net
   CATEGORY:=Network
+  SUBMENU:=Web Servers/Proxies
   TITLE:=meow high-performance rule-based proxy core
   URL:=https://github.com/meow-rs/meow-rs
-  LICENSE:=MIT
-  # Required by the default transparent-proxy mode implemented in
-  # files/gateway.sh (nftables "socket transparent" + tproxy for UDP).
-  # Both packages exist for OpenWrt 25.12 (openwrt-25.12 netfilter.mk);
-  # they are published per target under targets/<t>/<s>/kmods/<kver>/.
-  # If you need the package to install on a target whose kmods feed is
-  # stale or mismatched, drop this line - gateway.sh already probes for
-  # the modules at runtime and logs a hint instead of leaking traffic.
-  DEPENDS:=+kmod-nft-socket +kmod-nft-tproxy
+  DEPENDS:=@(aarch64||riscv64||x86_64||(arm&&HAS_FPU)) +kmod-nft-socket +kmod-nft-tproxy
+  MENU:=1
 endef
 
 define Package/meow/description
-  meow Rust proxy core built from the upstream commit recorded in UPSTREAM.json.
+  A high-performance, rule-based tunneling proxy kernel in Rust, compatible
+  with mihomo (Clash Meta). Configuration lives in /etc/meow/config.yaml,
+  service settings in /etc/config/meow. Transparent-proxy / gateway mode uses
+  kmod-nft-socket and kmod-nft-tproxy.
+endef
 
-  /usr/bin/meow, the procd init script, UCI settings and the default config
-  at /etc/meow/config.yaml (mixed HTTP/SOCKS5 proxy on :7890, REST API and
-  web panel on :9090, rule mode with MATCH,DIRECT).
+define Package/meow/conffiles
+/etc/config/meow
+/etc/meow/config.yaml
+endef
 
-  Transparent-proxy / gateway mode additionally needs kmod-nft-socket and
-  kmod-nft-tproxy (pulled in as dependencies).
+define Build/Prepare/ipk
+	if $(TAR) -tzf $(DL_DIR)/$(PKG_SOURCE) >/dev/null 2>&1; then \
+		$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)/unpack; \
+	else \
+		cd $(PKG_BUILD_DIR)/unpack && ar x $(DL_DIR)/$(PKG_SOURCE); \
+	fi
+	$(TAR) -xzf $(PKG_BUILD_DIR)/unpack/data.tar.gz -C $(PKG_BUILD_DIR)/unpack
+	$(CP) $(PKG_BUILD_DIR)/unpack/usr/bin/meow $(PKG_BUILD_DIR)/usr/bin/meow
+endef
+
+define Build/Prepare/tar
+	$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)/unpack
+	find $(PKG_BUILD_DIR)/unpack -type f -name meow -exec $(CP) {} $(PKG_BUILD_DIR)/usr/bin/meow \;
 endef
 
 define Build/Prepare
+	mkdir -p $(PKG_BUILD_DIR)/unpack $(PKG_BUILD_DIR)/usr/bin
+	$(Build/Prepare/$(MEOW_SOURCE_TYPE))
+	test -f $(PKG_BUILD_DIR)/usr/bin/meow
+	rm -rf $(PKG_BUILD_DIR)/unpack
+endef
+
+define Build/Configure
 endef
 
 define Build/Compile
 endef
 
 define Package/meow/install
-	@test -s ./prebuilt-meow || { echo "ERROR: meow/prebuilt-meow is not populated yet; run build-core.yml first."; exit 1; }
 	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/usr/bin/meow $(1)/usr/bin/meow
+
 	$(INSTALL_DIR) $(1)/etc/init.d
-	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_DIR) $(1)/etc/meow
-	$(INSTALL_DIR) $(1)/etc/uci-defaults
-	$(INSTALL_DIR) $(1)/usr/share/meow
-	$(INSTALL_BIN) ./prebuilt-meow $(1)/usr/bin/meow
 	$(INSTALL_BIN) ./files/meow.init $(1)/etc/init.d/meow
+	$(INSTALL_BIN) ./files/meow-arp.init $(1)/etc/init.d/meow-arp
+
+	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_DATA) ./files/meow.config $(1)/etc/config/meow
+
+	$(INSTALL_DIR) $(1)/etc/meow
 	$(INSTALL_DATA) ./files/config.yaml $(1)/etc/meow/config.yaml
+
+	$(INSTALL_DIR) $(1)/usr/share/meow
 	$(INSTALL_BIN) ./files/gateway.sh $(1)/usr/share/meow/gateway.sh
 	$(INSTALL_BIN) ./files/arp-hijack.sh $(1)/usr/share/meow/arp-hijack.sh
-	$(INSTALL_BIN) ./files/meow-arp.init $(1)/etc/init.d/meow-arp
+
+	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/meow.uci-defaults $(1)/etc/uci-defaults/80_meow
 endef
 
-define Package/meow/conffiles
-/etc/config/meow
-/etc/meow/config.yaml
+define Package/meow/prerm
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] && exit 0
+/etc/init.d/meow-arp stop 2>/dev/null || true
+/etc/init.d/meow-arp disable 2>/dev/null || true
+/etc/init.d/meow stop 2>/dev/null || true
+/etc/init.d/meow disable 2>/dev/null || true
+exit 0
 endef
 
 $(eval $(call BuildPackage,meow))

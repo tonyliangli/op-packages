@@ -31,7 +31,7 @@ const CONFIG_SPEC = {
     statistics_enabled: { kind: 'bool', def: true },
     statistics_snapshot_interval_s: { kind: 'int', def: 60, min: 10, max: 3600 },
     statistics_retention_hours: { kind: 'int', def: 168, min: 1, max: 168 },
-    download_timeout: { kind: 'int', def: 10, min: 1, max: 86400 },
+    download_timeout: { kind: 'int', def: 30, min: 1, max: 86400 },
     download_retry: { kind: 'int', def: 3, min: 1, max: 100 },
     pause_timeout: { kind: 'int', def: 20, min: 1, max: 86400 },
     boot_start_delay_s: { kind: 'int', def: 30, min: 0, max: 86400 },
@@ -149,20 +149,6 @@ function identity_cfg(name, def) {
     return (v == null) ? def : v;
 }
 
-function mask_secret(v) {
-    let s = sprintf('%s', v || '');
-    let n = length(s);
-
-    if (n == 0) {
-        return '';
-    }
-
-    if (n <= 8) {
-        return '********';
-    }
-
-    return sprintf('%s...%s', substr(s, 0, 4), substr(s, n - 4));
-}
 
 function api_error(code, message, field) {
     let error = {
@@ -242,7 +228,6 @@ return {
     reload_uci: reload_uci,
     cfg: cfg,
     identity_cfg: identity_cfg,
-    mask_secret: mask_secret,
     api_error: api_error,
     uci_commit_option: uci_commit_option,
     uci_delete_option: uci_delete_option,

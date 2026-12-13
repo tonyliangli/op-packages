@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 
-import { failure } from './smartsafehub/core.uc';
+import { failure, success } from './smartsafehub/core.uc';
+import * as fs from 'fs';
+import { read_featured_sensor, update_featured_sensor } from './smartsafehub/smarthome.uc';
+import { read_netwatch_status, update_netwatch_enabled } from './smartsafehub/netwatch.uc';
+import { read_apps_catalog } from './smartsafehub/apps.uc';
+import { read_apps_status, read_apps_metrics, install_app, repair_app, update_app, remove_app } from './smartsafehub/apps-manager.uc';
 import { read_connected_devices } from './smartsafehub/devices.uc';
 import {
 	discard_uploaded_backup,
@@ -40,6 +45,7 @@ import {
 } from './smartsafehub/updates.uc';
 import {
 	read_wifi_summary,
+	read_wifi_qr,
 	update_wifi
 } from './smartsafehub/wifi-management.uc';
 import {
@@ -48,17 +54,21 @@ import {
 	update_health_reporter
 } from './smartsafehub/health.uc';
 import {
-	activate_license,
-	read_license_status
-} from './smartsafehub/license.uc';
+	read_device_registration_status,
+	read_recommended_rules_status,
+	refresh_recommended_rules_status,
+	revoke_recommended_rule,
+	refresh_device_registration_status,
+	refresh_device_pairing
+} from './smartsafehub/device-registration.uc';
 import {
+	read_activity_history,
 	update_activity_cloud_sync
 } from './smartsafehub/activity.uc';
 import {
 	mutate_safeshield_rule,
 	refresh_safeshield_blocklist,
 	update_safeshield_enabled,
-	update_safeshield_license,
 	update_safeshield_statistics
 } from './smartsafehub/safeshield-management.uc';
 
@@ -111,6 +121,17 @@ const methods = {
 			return read_status(request);
 		}),
 	},
+	smarthome_featured_sensor: {
+		call: require_root_password(function(request) {
+			return read_featured_sensor(request);
+		}),
+	},
+	smarthome_featured_sensor_set: {
+		args: { sensor_id: '' },
+		call: require_root_password(function(request) {
+			return update_featured_sensor(request);
+		}),
+	},
 	connected_devices: {
 		call: require_root_password(function(request) {
 			return read_connected_devices();
@@ -119,6 +140,12 @@ const methods = {
 	wifi_summary: {
 		call: require_root_password(function(request) {
 			return read_wifi_summary();
+		}),
+	},
+	wifi_qr: {
+		args: { section: '' },
+		call: require_root_password(function(request) {
+			return read_wifi_qr(request);
 		}),
 	},
 	wifi_update: {
@@ -160,6 +187,48 @@ const methods = {
 		},
 		call: require_root_password(function(request) {
 			return update_update_settings(request);
+		}),
+	},
+	apps_catalog: {
+		args: { refresh: false },
+		call: require_root_password(function(request) {
+			return read_apps_catalog(request);
+		}),
+	},
+	apps_status: {
+		args: { refresh: false },
+		call: require_root_password(function(request) {
+			return read_apps_status(request);
+		}),
+	},
+	apps_metrics: {
+		args: { refresh: false },
+		call: require_root_password(function(request) {
+			return read_apps_metrics(request);
+		}),
+	},
+	apps_install: {
+		args: { app_id: '' },
+		call: require_root_password(function(request) {
+			return install_app(request);
+		}),
+	},
+	apps_repair: {
+		args: { app_id: '' },
+		call: require_root_password(function(request) {
+			return repair_app(request);
+		}),
+	},
+	apps_update: {
+		args: { app_id: '' },
+		call: require_root_password(function(request) {
+			return update_app(request);
+		}),
+	},
+	apps_remove: {
+		args: { app_id: '' },
+		call: require_root_password(function(request) {
+			return remove_app(request);
 		}),
 	},
 	firmware_status: {
@@ -270,19 +339,6 @@ const methods = {
 			return reboot_system(request);
 		}),
 	},
-	license_status: {
-		call: require_root_password(function(request) {
-			return read_license_status(request);
-		}),
-	},
-	license_activate: {
-		args: {
-			license_key: '',
-		},
-		call: require_root_password(function(request) {
-			return activate_license(request);
-		}),
-	},
 	health_status: {
 		call: require_root_password(function(request) {
 			return read_health_status(request);
@@ -323,10 +379,52 @@ const methods = {
 			return mutate_safeshield_rule(request, 'rule_delete');
 		}),
 	},
-	safeshield_license_update: {
-		args: { license_key: '' },
+	device_recommended_rules_status: {
 		call: require_root_password(function(request) {
-			return update_safeshield_license(request);
+			return read_recommended_rules_status(request);
+		}),
+	},
+	device_recommended_rules_revoke: {
+        args: { rule_id: 0 },
+        call: require_root_password(function(request) {
+            return revoke_recommended_rule(request);
+        }),
+    },
+	device_recommended_rules_refresh: {
+		call: require_root_password(function(request) {
+			return refresh_recommended_rules_status(request);
+		}),
+	},
+	device_registration_status: {
+		call: require_root_password(function(request) {
+			return read_device_registration_status(request);
+		}),
+	},
+	device_registration_refresh: {
+		call: require_root_password(function(request) {
+			return refresh_device_registration_status(request);
+		}),
+	},
+	device_pairing_refresh: {
+		call: require_root_password(function(request) {
+			return refresh_device_pairing(request);
+		}),
+	},
+
+	netwatch_status: {
+		call: require_root_password(function(request) {
+			return read_netwatch_status(request);
+		}),
+	},
+	netwatch_enabled_update: {
+		args: { enabled: true },
+		call: require_root_password(function(request) {
+			return update_netwatch_enabled(request);
+		}),
+	},
+	activity_history: {
+		call: require_root_password(function(request) {
+			return read_activity_history();
 		}),
 	},
 	activity_cloud_sync_update: {

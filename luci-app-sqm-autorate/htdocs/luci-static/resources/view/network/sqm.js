@@ -68,6 +68,19 @@ return view.extend({
 				  " and prioritisation on one " +
 				  "network interface.");
 
+		// For these options sqm-scripts and sqm-autorate read unset as the
+		// default: a stored value equal to it was deleted on save (rmempty),
+		// an unset one written (rmempty off). Keep either as it is.
+		var keepAsStored = function(o) {
+			var write = o.write;
+			o.rmempty = false;
+			o.write = function(section_id, value) {
+				if (value == this.default && uci.get('sqm', section_id, this.option) == null)
+					return;
+				return write.apply(this, arguments);
+			};
+		};
+
 		s = m.section(form.TypedSection, 'queue', _('Queues'));
 		s.tab("tab_basic", _("Basic Settings"));
 		s.tab("tab_qdisc", _("Queue Discipline"));
@@ -88,7 +101,7 @@ return view.extend({
 		}, this);
 
 		o = s.taboption("tab_basic", form.Flag, "autorate", _("Enable SQM autorate"));
-		o.rmempty = false;
+		keepAsStored(o);
 
 		o = s.taboption("tab_basic", widgets.DeviceSelect, "interface", _("Interface name"));
 		o.rmempty = false;
@@ -132,6 +145,7 @@ return view.extend({
 		o.value("8", "debug");
 		o.value("10", "trace");
 		o.default = "5";
+		keepAsStored(o);
 
 		o = s.taboption("tab_qdisc", form.ListValue, "qdisc", _("Queuing disciplines useable on this system. After installing a new qdisc, you need to restart the router to see updates!"),_("Must be set to cake if autorate is used."));
 		for (var i=0; i < qdiscs.length; i++) {
@@ -156,6 +170,7 @@ return view.extend({
 
 		o = s.taboption("tab_qdisc", form.Flag, "qdisc_advanced", _("Show and Use Advanced Configuration. Advanced options will only be used as long as this box is checked."));
 		o.default = false;
+		keepAsStored(o);
 
 		o = s.taboption("tab_qdisc", form.Flag, "use_mq", _("Enable multi-queue config"), _("Enable multi-queue qdisc on supported hardware. If .qos script does not support mq this option is ignored."));
 		o.default = false;
@@ -217,6 +232,7 @@ return view.extend({
 		o.value("ethernet", "Ethernet with overhead: select for e.g. VDSL2.");
 		o.value("atm", "ATM: select for e.g. ADSL1, ADSL2, ADSL2+.");
 		o.default = "none";
+		keepAsStored(o);
 
 		o = s.taboption("tab_linklayer", form.Value, "overhead", _("Per Packet Overhead (byte):"));
 		o.datatype = "and(integer,min(-1500))";
@@ -268,14 +284,6 @@ return view.extend({
 		o.default = false;
 		o.depends("autorate","1");
 
-		o = s.taboption("tab_autorate", form.Value, "reflector_ping_interval_s", _("Reflector ping interval in seconds:"));
-		o.default = "0.2";
-		o.depends("autorate","1");
-
-		o = s.taboption("tab_autorate", form.Value, "no_pingers", _("Pingers numbers:"));
-		o.default = "4";
-		o.depends("autorate","1");
-
 		// cake-autorate types these by whether the value carries a decimal
 		// point (typeof float vs integer) and refuses to start an instance
 		// whose value has the wrong type, so always persist a float here.
@@ -285,8 +293,22 @@ return view.extend({
 			return form.Value.prototype.write.call(this, section_id, value);
 		};
 
+		// The defaults below are the ones config_template.sh applies to an
+		// unset option. The page showed others (25.0 ms against 250.0 ms
+		// for the delay threshold): a value typed in equal to the page's
+		// default was removed on save, and the backend's ran instead.
+		o = s.taboption("tab_autorate", form.Value, "reflector_ping_interval_s", _("Reflector ping interval in seconds:"));
+		o.default = "0.5";
+		o.datatype = 'ufloat';
+		o.write = writeFloat;
+		o.depends("autorate","1");
+
+		o = s.taboption("tab_autorate", form.Value, "no_pingers", _("Pingers numbers:"));
+		o.default = "4";
+		o.depends("autorate","1");
+
 		o = s.taboption("tab_autorate", form.Value, "delay_thr_ms",_("delay threshold in ms:"));
-		o.default = "25.0";
+		o.default = "250.0";
 		o.datatype = 'ufloat';
 		o.write = writeFloat;
 		o.depends("autorate","1");
@@ -307,8 +329,9 @@ return view.extend({
 		o.depends("autorate","1");
 
 		o = s.taboption("tab_autorate", form.Value, "startup_wait_s",_("Number of seconds to wait on startup:"));
-		o.default = "60.0";
-		o.datatype = 'float'
+		o.default = "0.0";
+		o.datatype = 'float';
+		o.write = writeFloat;
 		o.depends("autorate","1");
 
 		o = s.taboption("tab_autorate", form.Flag, "congestion_sync", _("Sync bufferbloat threshold with congestion score"),
@@ -351,6 +374,14 @@ return view.extend({
 		// off; without retain LuCI deletes it with the other hidden fields.
 		o.retain = true;
 
+		// Every option hidden by its dependency keeps its stored value: a
+		// save with autorate, the advanced qdisc options or the link layer
+		// off deleted delay_thr_ms (omrvpn's 300 ms from 2040-omr-sqm), the
+		// qdisc option strings and the overhead of every queue
+		s.children.forEach(function(opt) {
+			if (opt.deps && opt.deps.length)
+				opt.retain = true;
+		});
 
 		return m.render();
 	}

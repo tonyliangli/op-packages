@@ -1,4 +1,4 @@
-# Copyright (C) 2018-2021 Lienol <lawlienol@gmail.com>
+# Copyright (C) 2018-2026 Lienol <lawlienol@gmail.com>
 #
 # This is free software, licensed under the Apache License, Version 2.0 .
 #
@@ -6,13 +6,17 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-ipsec-server
-PKG_VERSION:=20211223
-PKG_RELEASE:=1
+PKG_VERSION:=20260807
+PKG_RELEASE:=6
 
 PKG_MAINTAINER:=Lienol <lawlienol@gmail.com>
 
 LUCI_TITLE:=LuCI support for IPSec VPN Server
-LUCI_DEPENDS:=+kmod-tun +luci-lib-jsonc +strongswan +strongswan-minimal +strongswan-mod-kernel-libipsec +strongswan-mod-openssl +strongswan-mod-xauth-generic +xl2tpd
+LUCI_DEPENDS:=+kmod-tun +luci-lib-jsonc +xl2tpd +strongswan \
+  +strongswan-mod-kernel-libipsec \
+  +strongswan-mod-openssl \
+  +strongswan-mod-xauth-generic \
+  +strongswan-minimal
 LUCI_PKGARCH:=all
 
 define Package/$(PKG_NAME)/conffiles

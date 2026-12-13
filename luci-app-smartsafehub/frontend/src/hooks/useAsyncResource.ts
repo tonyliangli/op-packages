@@ -12,9 +12,11 @@ export interface AsyncResourceState<T> {
 interface AsyncResourceOptions<T> {
   active?: boolean;
   fallbackError: string;
-  loader: () => Promise<T>;
+  loader: (signal?: AbortSignal) => Promise<T>;
   pollInterval?: number | ((data: T | null) => number | null);
   refreshOnFocus?: boolean;
+  refreshOnVisible?: boolean;
+  staleTimeMs?: number;
 }
 
 export function useAsyncResource<T>({
@@ -23,6 +25,8 @@ export function useAsyncResource<T>({
   loader,
   pollInterval,
   refreshOnFocus = false,
+  refreshOnVisible = false,
+  staleTimeMs = 30_000,
 }: AsyncResourceOptions<T>) {
   const [state, setState] = useState<AsyncResourceState<T>>({
     data: null,
@@ -33,13 +37,21 @@ export function useAsyncResource<T>({
   const requested = useRef(false);
   const mounted = useRef(true);
   const inFlight = useRef<Promise<void> | null>(null);
-  const lastRequestAt = useRef<number | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const generation = useRef(0);
+  const lastAttemptAt = useRef<number | null>(null);
+  const lastSuccessAt = useRef<number | null>(null);
+  const failureCount = useRef(0);
+  const RETRY_BASE_MS = 3_000;
+  const RETRY_MAX_MS = 30_000;
 
   useEffect(() => {
     mounted.current = true;
 
     return () => {
       mounted.current = false;
+      generation.current += 1;
+      controller.current?.abort();
     };
   }, []);
 
@@ -59,15 +71,23 @@ export function useAsyncResource<T>({
       }
 
       let request: Promise<void>;
+      const sequence = ++generation.current;
+      const activeController = new AbortController();
+      controller.current = activeController;
 
-      lastRequestAt.current = Date.now();
-      request = loader()
+      lastAttemptAt.current = Date.now();
+      request = loader(activeController.signal)
         .then((data) => {
+          if (sequence !== generation.current || activeController.signal.aborted) return;
+          lastSuccessAt.current = Date.now();
+          failureCount.current = 0;
           if (mounted.current) {
             setState({ data, error: null, loading: false, refreshing: false });
           }
         })
         .catch((error: unknown) => {
+          if (sequence !== generation.current || activeController.signal.aborted) return;
+          failureCount.current += 1;
           if (mounted.current) {
             setState((current) => ({
               ...current,
@@ -78,9 +98,8 @@ export function useAsyncResource<T>({
           }
         })
         .finally(() => {
-          if (inFlight.current === request) {
-            inFlight.current = null;
-          }
+          if (inFlight.current === request) inFlight.current = null;
+          if (controller.current === activeController) controller.current = null;
         });
 
       inFlight.current = request;
@@ -92,6 +111,10 @@ export function useAsyncResource<T>({
   useEffect(() => {
     if (!active) {
       requested.current = false;
+      generation.current += 1;
+      controller.current?.abort();
+      controller.current = null;
+      inFlight.current = null;
       return;
     }
 
@@ -100,8 +123,10 @@ export function useAsyncResource<T>({
     }
 
     requested.current = true;
-    void load();
-  }, [active, load]);
+    const fresh = state.data !== null && lastSuccessAt.current !== null &&
+      Date.now() - lastSuccessAt.current < staleTimeMs;
+    if (!fresh) void load();
+  }, [active, load, staleTimeMs]);
 
   const interval =
     typeof pollInterval === 'function' ? pollInterval(state.data) : pollInterval;
@@ -122,11 +147,15 @@ export function useAsyncResource<T>({
     };
 
     const millisecondsUntilStale = () => {
-      if (lastRequestAt.current === null) {
-        return 0;
+      const now = Date.now();
+      // Success timestamps determine freshness; failed attempts only throttle
+      // retries so an unreachable router cannot cause a tight polling loop.
+      if (failureCount.current > 0 && lastAttemptAt.current !== null) {
+        const backoff = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failureCount.current - 1, 4));
+        return Math.max(0, lastAttemptAt.current + backoff - now);
       }
-
-      return Math.max(0, interval - (Date.now() - lastRequestAt.current));
+      if (lastSuccessAt.current === null) return 0;
+      return Math.max(0, lastSuccessAt.current + interval - now);
     };
 
     const schedule = () => {
@@ -174,7 +203,12 @@ export function useAsyncResource<T>({
         return;
       }
 
-      refreshIfStale();
+      if (refreshOnVisible) {
+        // Reconnect immediately after returning to an update in progress.
+        void load(false).finally(schedule);
+      } else {
+        refreshIfStale();
+      }
     };
 
     const handleFocus = () => {
@@ -195,7 +229,7 @@ export function useAsyncResource<T>({
         window.removeEventListener('focus', handleFocus);
       }
     };
-  }, [active, interval, load, refreshOnFocus]);
+  }, [active, interval, load, refreshOnFocus, refreshOnVisible]);
 
   const refresh = useCallback(() => load(true), [load]);
   const replaceData = useCallback((data: T) => {
@@ -203,6 +237,15 @@ export function useAsyncResource<T>({
       return;
     }
 
+    // A successful local mutation supersedes any earlier background read.
+    // Otherwise that read could land after a new bulb was added or removed
+    // and temporarily undo the visible result.
+    generation.current += 1;
+    controller.current?.abort();
+    controller.current = null;
+    inFlight.current = null;
+    lastSuccessAt.current = Date.now();
+    failureCount.current = 0;
     setState((current) => ({
       ...current,
       data,

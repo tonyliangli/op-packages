@@ -60,7 +60,7 @@ grep -Fq 'h-[4.5rem] min-h-[4.5rem] shrink-0 items-center border-b border-slate-
 	fail 'desktop sidebar brand area must use the shared 72px application-shell height'
 grep -Fq 'class="ssh-sidebar-toggle absolute right-0 top-[4.5rem] z-20 inline-flex size-7 translate-x-1/2 -translate-y-1/2' "$NAVIGATION" || \
 	fail 'sidebar toggle must stay centered on the shared 72px brand/header boundary'
-grep -Fq 'title={collapsed ? item.label : undefined}' "$NAVIGATION" || \
+grep -Fq 'collapsed ? item.label : undefined}' "$NAVIGATION" || \
 	fail 'collapsed navigation items must retain hover labels'
 grep -Fq 'aria-label="Beta 기능"' "$NAVIGATION" || \
 	fail 'collapsed IPTV navigation item must expose an accessible Beta badge'
@@ -146,8 +146,49 @@ grep -Fq "'#wan': 'network'" "$HASH_ROUTE" || \
 	fail 'legacy #wan hash must resolve to combined network settings'
 grep -Fq "'#lan': 'network'" "$HASH_ROUTE" || \
 	fail 'legacy #lan hash must resolve to combined network settings'
-grep -Fq "{ label: 'System', routes: ['system', 'settings'] }" "$NAVIGATION" || \
-	fail 'System navigation group must place settings directly below updates'
+grep -Fq "{ label: 'Explore', routes: ['apps'] }" "$NAVIGATION" || \
+	fail 'Apps navigation must be promoted into its own Explore group'
+grep -Fq "{ label: 'System', routes: ['account', 'system', 'settings'] }" "$NAVIGATION" || \
+	fail 'System navigation group must keep account, updates and settings after the Apps section'
+grep -Fq "return '앱으로 확장하기';" "$NAVIGATION" || \
+	fail 'Apps navigation item must show the short helper copy'
+# Dedicated surface colors avoid rendering a pale grey overlay in dark mode.
+# The active route keeps the shared teal selection style; only unselected Apps
+# receives the subtle theme-specific expansion treatment.
+python3 - "$NAVIGATION" "$STYLES" <<'PY_APPS_NAV' || fail 'Apps sidebar theme contract failed'
+from pathlib import Path
+import re
+import sys
+
+nav, css = (Path(p).read_text(encoding='utf-8') for p in sys.argv[1:])
+assert "return '앱으로 확장하기';" in nav
+assert '<AppsIcon class="size-5" />' in nav
+assert "class={navigationClass(active, collapsed, routeName)}" in nav
+assert 'ssh-apps-nav-link relative flex' in nav
+assert 'ssh-apps-nav-description mt-0.5' in nav
+assert "collapsed ? null : (" in nav
+assert 'bg-teal-50/40' not in nav
+
+selectors = {
+    ".ssh-apps-nav-link:not([aria-current='page'])": ('background-color: #f0fdfa;', 'border: 1px solid #99f6e4;'),
+    ".ssh-app[data-theme='dark'] .ssh-apps-nav-link:not([aria-current='page'])": ('background-color: rgb(20 184 166 / 0.09);', 'border-color: #134e4a;'),
+    ".ssh-app[data-theme='dark'] .ssh-apps-nav-link:not([aria-current='page']):hover": ('background-color: rgb(20 184 166 / 0.16);',),
+    ".ssh-app[data-theme='dark'] .ssh-apps-nav-description": ('color: #5eead4;',),
+}
+for selector, expected in selectors.items():
+    match = re.search(re.escape(selector) + r'\s*\{([^}]*)\}', css)
+    assert match is not None, f'Missing selector: {selector}'
+    for declaration in expected:
+        assert declaration in match.group(1), f'{selector}: expected {declaration}'
+PY_APPS_NAV
+grep -Fq "route: 'account'" "$ROUTES" || \
+	fail 'SmartSafeHub account route must be registered'
+grep -Fq "hash: '#account'" "$ROUTES" || \
+	fail 'SmartSafeHub account route must expose the #account hash'
+grep -Fq "'#account': 'account'" "$HASH_ROUTE" || \
+	fail 'hash router must resolve #account'
+grep -Fq "case 'account':" "$NAVIGATION" || \
+	fail 'SmartSafeHub account navigation item must have a dedicated icon'
 grep -Fq "case 'settings':" "$NAVIGATION" || \
 	fail 'settings navigation item must have a dedicated icon'
 grep -Fq "route: 'settings'" "$ROUTES" || \
@@ -215,8 +256,10 @@ grep -A4 -F ".ssh-app[data-theme='dark'] .ssh-product-header-action {" "$STYLES"
 if grep -Fq 'sessionStorage' "$HASH_ROUTE" || grep -Fq 'smartsafehub.route.hash' "$HASH_ROUTE"; then
 	fail 'hash navigation must not duplicate route state in sessionStorage'
 fi
-grep -Fq 'HASH_ROUTES[window.location.hash]' "$HASH_ROUTE" || \
-	fail 'hash router must resolve the current browser fragment directly'
+grep -Fq "const hash = window.location.hash;" "$HASH_ROUTE" || \
+	fail 'hash router must use the current browser fragment directly'
+grep -Fq "HASH_ROUTES[hash.startsWith('#apps?') ? '#apps' : hash]" "$HASH_ROUTE" || \
+	fail 'hash router must preserve ordinary routes while supporting Apps highlighting'
 grep -Fq "window.addEventListener('hashchange', handleChange);" "$HASH_ROUTE" || \
 	fail 'hash router must react to browser hashchange events'
 

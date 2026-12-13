@@ -1,6 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -u
+HTTP_LIB="${SMARTSAFEHUB_HTTP_LIB:-$(dirname "$0")/../lib/smartsafehub/http.sh}"
+[ -r "$HTTP_LIB" ] || exit 1
+. "$HTTP_LIB"
 
 COMMON_LIB="${SMARTSAFEHUB_COMMON_LIB:-$(dirname "$0")/../lib/smartsafehub/common.sh}"
 [ -r "$COMMON_LIB" ] || { echo "SmartSafeHub common library not found: $COMMON_LIB" >&2; exit 1; }
@@ -15,15 +18,14 @@ FIRMWARE_METADATA_FILE="${SMARTSAFEHUB_FIRMWARE_METADATA_FILE:-/usr/share/smarts
 ROM_FIRMWARE_METADATA_FILE="${SMARTSAFEHUB_FIRMWARE_ROM_METADATA_FILE:-/rom/usr/share/smartsafehub/firmware.json}"
 BOARD_NAME_FILE="${SMARTSAFEHUB_FIRMWARE_BOARD_NAME_FILE:-/tmp/sysinfo/board_name}"
 UCI_BIN="${SMARTSAFEHUB_FIRMWARE_UCI_BIN:-uci}"
-UCLIENT_FETCH_BIN="${SMARTSAFEHUB_FIRMWARE_UCLIENT_FETCH_BIN:-uclient-fetch}"
 JSONFILTER_BIN="${SMARTSAFEHUB_FIRMWARE_JSONFILTER_BIN:-jsonfilter}"
 SHA256SUM_BIN="${SMARTSAFEHUB_FIRMWARE_SHA256SUM_BIN:-sha256sum}"
 UBUS_BIN="${SMARTSAFEHUB_FIRMWARE_UBUS_BIN:-ubus}"
 SYSUPGRADE_BIN="${SMARTSAFEHUB_FIRMWARE_SYSUPGRADE_BIN:-/sbin/sysupgrade}"
 EVENTS_BIN="${SMARTSAFEHUB_FIRMWARE_EVENTS_BIN:-/usr/libexec/smartsafehub-events}"
+APPS_RESTORE_BIN="${SMARTSAFEHUB_APPS_RESTORE_BIN:-/usr/libexec/smartsafehub-apps-restore}"
 DEFAULT_API_BASE_URL="https://www.smartsafehub.com/api/v1"
 CHECK_TIMEOUT_S=20
-DOWNLOAD_TIMEOUT_S=180
 DEFAULT_CHECK_INTERVAL_S=21600
 MIN_CHECK_INTERVAL_S=900
 MAX_CHECK_INTERVAL_S=604800
@@ -145,28 +147,13 @@ set_error() {
 }
 
 acquire_lock() {
-	local owner
-	if mkdir "$LOCK_DIR" 2>/dev/null; then
-		printf '%s\n' "$$" > "$LOCK_DIR/pid"
-		return 0
-	fi
-
-	owner="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
-	if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
-		return 1
-	fi
-
-	rm -rf "$LOCK_DIR" 2>/dev/null || return 1
-	mkdir "$LOCK_DIR" 2>/dev/null || return 1
-	printf '%s\n' "$$" > "$LOCK_DIR/pid"
+ ssh_lock_acquire "$LOCK_DIR" 40 0.05 sleep 1
 }
 
-release_lock() {
-	rm -rf "$LOCK_DIR" 2>/dev/null || true
-}
+release_lock() { ssh_lock_release "$LOCK_DIR"; }
 
 uci_get() {
-	"$UCI_BIN" -q get "smartsafehub.firmware.$1" 2>/dev/null || true
+	ssh_uci_get "$UCI_BIN" "smartsafehub.firmware.$1"
 }
 
 load_daemon_settings() {
@@ -183,9 +170,7 @@ load_daemon_settings() {
 }
 
 json_value() {
-	local file="$1" expression="$2"
-	[ -f "$file" ] || return 0
-	"$JSONFILTER_BIN" -i "$file" -e "$expression" 2>/dev/null || true
+ ssh_json_value "$JSONFILTER_BIN" "$1" "$2"
 }
 
 firmware_metadata_value() {
@@ -387,12 +372,8 @@ perform_check() {
 {"schema":1,"device_code":"$device_code","channel":"$channel","current_build_id":"$current_build_id"}
 EOF2
 
-	if ! "$UCLIENT_FETCH_BIN" -q -T "$CHECK_TIMEOUT_S" \
-		--method=POST \
-		--body-file="$request_file" \
-		--header='Content-Type: application/json' \
-		-O "$response_tmp" \
-		"$base/firmware/resolve"; then
+	if ! ssh_http_request POST "$response_tmp" "$CHECK_TIMEOUT_S" \
+		"$base/firmware/resolve" "$request_file"; then
 		rm -f "$request_file" "$response_tmp"
 		set_error 'FIRMWARE_RESOLVE_FAILED' '펌웨어 업데이트 서버에 연결하지 못했습니다.'
 		return 1
@@ -428,7 +409,7 @@ EOF2
 }
 
 perform_prepare_online() {
-	local update_available release_device release_channel download_url expected_sha expected_size expected_build filename part_size actual_sha
+	local update_available release_device release_channel download_url download_token expected_sha expected_size expected_build filename part_size actual_sha
 
 	acquire_lock || return 75
 	trap release_lock EXIT INT TERM
@@ -443,6 +424,7 @@ perform_prepare_online() {
 	release_device="$(json_value "$RESOLVE_FILE" '@.release.device_code')"
 	release_channel="$(json_value "$RESOLVE_FILE" '@.release.channel')"
 	download_url="$(json_value "$RESOLVE_FILE" '@.release.sysupgrade.download_url')"
+	download_token="$(json_value "$RESOLVE_FILE" '@.release.sysupgrade.download_token')"
 	expected_sha="$(json_value "$RESOLVE_FILE" '@.release.sysupgrade.sha256' | tr 'A-F' 'a-f')"
 	expected_size="$(numeric_or_zero "$(json_value "$RESOLVE_FILE" '@.release.sysupgrade.size_bytes')")"
 	expected_build="$(json_value "$RESOLVE_FILE" '@.release.build_id')"
@@ -464,6 +446,25 @@ perform_prepare_online() {
 			return 1
 			;;
 	esac
+	# The Hub may supply a short-lived, signed download token separately.
+	# Never store it in persistent UCI settings or expose it in status/logs.
+	# A signed download_url already containing its token also works unchanged.
+	if [ -n "$download_token" ]; then
+		case "$download_token" in
+			*[!A-Za-z0-9._~-]* )
+				set_error 'FIRMWARE_DOWNLOAD_TOKEN_INVALID' '펌웨어 다운로드 인증 정보가 올바르지 않습니다.'
+				return 1
+				;;
+		esac
+		[ "${#download_token}" -le 2048 ] || {
+			set_error 'FIRMWARE_DOWNLOAD_TOKEN_INVALID' '펌웨어 다운로드 인증 정보가 올바르지 않습니다.'
+			return 1
+		}
+		case "$download_url" in
+			*\?*) download_url="${download_url}&token=${download_token}" ;;
+			*) download_url="${download_url}?token=${download_token}" ;;
+		esac
+	fi
 	case "$expected_sha" in
 		''|*[!0-9a-f]*)
 			set_error 'FIRMWARE_CHECKSUM_MISSING' '펌웨어 무결성 정보를 확인하지 못했습니다.'
@@ -483,7 +484,7 @@ perform_prepare_online() {
 	clear_error
 	save_state
 
-	if ! "$UCLIENT_FETCH_BIN" -q -T "$DOWNLOAD_TIMEOUT_S" -O "${IMAGE_FILE}.part" "$download_url"; then
+	if ! ssh_http_download "${IMAGE_FILE}.part" "$download_url"; then
 		rm -f "${IMAGE_FILE}.part"
 		set_error 'FIRMWARE_DOWNLOAD_FAILED' '펌웨어 파일을 다운로드하지 못했습니다.'
 		return 1
@@ -682,8 +683,18 @@ periodic_check_if_due() {
 	fi
 }
 
+# The existing firmware daemon schedules an independent, finite restore job
+# once at boot. There is no new procd service, respawn loop or idle process.
+# Restore worker itself checks the preserved ownership manifest before I/O.
+start_apps_restore_once() {
+	[ -x "$APPS_RESTORE_BIN" ] || return 0
+	[ -d "${SMARTSAFEHUB_APPS_OWNED_DIR:-/etc/smartsafehub/apps-installed}" ] || return 0
+	"$APPS_RESTORE_BIN" run </dev/null >/dev/null 2>&1 &
+}
+
 run_daemon() {
 	sync_firmware_identity
+	start_apps_restore_once
 	load_daemon_settings
 	sleep "$DAEMON_INITIAL_DELAY_S"
 	boot_check_with_retry || true

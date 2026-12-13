@@ -16,6 +16,7 @@
 'require fwlive.chips as chips';
 'require fwlive.logging as logging';
 'require fwlive.table as table';
+'require fwlive.links as links';
 'require fwlive.buffer as buffer';
 'require fwlive.hostname as hostname';
 'require fwlive.proto as proto';
@@ -67,13 +68,15 @@ const callFwliveLoggingStatus = rpc.declare({
 const callFwliveEnableLogging = rpc.declare({
 	object: 'fwlive',
 	method: 'enable_wan_logging',
-	expect: { '': { ok: false, changed: false, wan_zone: null, wan_zone_candidates: [] } }
+	expect: { '': { ok: false, changed: false, wan_zone: null, wan_zone_candidates: [] } },
+	reject: true
 });
 
 const callFwliveDisableLogging = rpc.declare({
 	object: 'fwlive',
 	method: 'disable_wan_logging',
-	expect: { '': { ok: false, changed: false, wan_zone: null, wan_zone_candidates: [] } }
+	expect: { '': { ok: false, changed: false, wan_zone: null, wan_zone_candidates: [] } },
+	reject: true
 });
 
 function storedValue(key, fallback) {
@@ -105,11 +108,11 @@ function expansionButtonRowId(button) {
 		!button ||
 		!button.classList ||
 		!button.classList.contains('fwlive-row-expand') ||
-		button._fwliveRowId == null
+		button._fwliveEventKey == null
 	)
 		return null;
 
-	return String(button._fwliveRowId);
+	return String(button._fwliveEventKey);
 }
 
 function restoreExpansionFocus(body, rowId, previousFocus) {
@@ -119,7 +122,7 @@ function restoreExpansionFocus(body, rowId, previousFocus) {
 	const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
 	for (let i = 0; i < buttons.length; i++) {
 		const button = buttons[i];
-		if (String(button._fwliveRowId) !== String(rowId)) continue;
+		if (expansionButtonRowId(button) !== rowId) continue;
 		if (
 			(button !== previousFocus || activeElement !== button) &&
 			typeof button.focus === 'function'
@@ -128,6 +131,27 @@ function restoreExpansionFocus(body, rowId, previousFocus) {
 		return true;
 	}
 	return false;
+}
+
+function restoreFilterLinkFocus(body, previousFocus) {
+	const ident = links.filterLinkIdentity(previousFocus);
+	if (!body || !ident) return false;
+
+	const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+	if (
+		activeElement &&
+		activeElement !== previousFocus &&
+		activeElement.isConnected &&
+		activeElement !== document.body &&
+		activeElement !== document.documentElement
+	)
+		return false;
+
+	const link = links.findFilterLinkByIdentity(body, ident);
+	if (!link) return false;
+	if ((link !== previousFocus || activeElement !== link) && typeof link.focus === 'function')
+		link.focus();
+	return true;
 }
 
 function isIpv4Address(addr) {
@@ -141,6 +165,11 @@ function isIpv4Address(addr) {
 	return true;
 }
 
+function compareDecimalStrings(a, b) {
+	if (a.length !== b.length) return a.length - b.length;
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
 return view.extend({
 	rowLimit: constants.DEFAULT_ROW_LIMIT,
 	fetchMode: constants.DEFAULT_FETCH_MODE,
@@ -149,7 +178,20 @@ return view.extend({
 	rpcPreferencesResolved: false,
 	entries: [],
 	filteredRowsCache: null,
+	bufferRowsCache: null,
+	/* A paint and a later poll may refer to different immutable entry arrays. */
+	lastPaintedEntries: null,
+	pausedEntries: null,
 	sessionSeen: null,
+	/* Recent identities follow poll recency, independently of session-new counts.
+	 * Clear snapshots them so counter-cache eviction cannot resurrect rows. */
+	recentEntryKeys: null,
+	clearedEntryKeys: null,
+	/* Observed configured-file snapshots separate incarnations after a verified
+	 * shrink; buffered rows from the prior incarnation remain visible. */
+	fileSnapshots: null,
+	nextFileIncarnation: 0,
+	fileOffsetHighWater: null,
 	pauseBufferLoading: false,
 	/* Freezes row rendering while polling, health, and cadence updates continue. */
 	tablePaused: false,
@@ -165,6 +207,7 @@ return view.extend({
 	rttStreakCount: 0,
 	serverAdaptive: undefined,
 	serverTruncated: 0,
+	serverFileByteLimited: false,
 	serverShed: null,
 	lastPollRequestedLines: null,
 	lastPollEffectiveLimit: null,
@@ -181,7 +224,7 @@ return view.extend({
 	resolveErrorUntil: 0,
 	filterInputTimer: null,
 	messageLayout: 'wrap',
-	/* Session-new IDs from the last applied batch; this is not buffer growth. */
+	/* Session-new event identities from the last batch; not buffer growth. */
 	lastBatchNewIdCount: 0,
 	/* Monotonic time for age hints after successful empty poll batches. */
 	lastNonEmptyBatchAt: null,
@@ -205,8 +248,12 @@ return view.extend({
 	nextRulesRetryAt: 0,
 	followLive: true,
 	rulesMap: {},
+	ruleTargets: {},
+	ruleTargetFolds: null,
 	firewallBackend: 'nft',
 	viewMode: 'simple',
+	/* Hash diag=1: adaptive banner and unactionable Watching tags. */
+	diagnosticMode: false,
 	expandedRowId: null,
 	loggingStatus: null,
 	/* Invalidates status reads started before a newer toggle or refresh. */
@@ -262,6 +309,7 @@ return view.extend({
 			parts.push('maxraw=%s'.format(encodeURIComponent(this.manualFetchLines)));
 		}
 		if (this.viewMode === 'detailed') parts.push('view=detailed');
+		if (this.diagnosticMode) parts.push('diag=1');
 		history.replaceState(history.state, '', '#' + parts.join('&'));
 	},
 
@@ -417,12 +465,17 @@ return view.extend({
 	applyHash() {
 		this.resolveRpcPreferences();
 
+		this.diagnosticMode = false;
 		const entries = this.hashEntries();
 		for (let i = 0; i < entries.length; i++) {
 			const key = entries[i].key;
 			const val = entries[i].val;
 			if (key === 'limit' || key === 'poll' || key === 'maxraw') continue;
 			if (key === 'fetch-mode' || key === 'row-tint') continue;
+			if (key === 'diag') {
+				this.diagnosticMode = val === '1' || val === 'true';
+				continue;
+			}
 			if (key === 'view') {
 				if (val === 'advanced' || val === 'detailed') this.viewMode = 'detailed';
 				else if (val === 'simple') this.viewMode = 'simple';
@@ -597,6 +650,14 @@ return view.extend({
 		const td = tr.querySelector('td');
 		if (!td || typeof getComputedStyle !== 'function') return;
 
+		/* Measure without the solid fallback so a palette change cannot treat
+		 * fallback paint as evidence that theme tint works. */
+		if (map.getAttribute('data-tint-fallback') === '1') {
+			map.style.removeProperty('--fwlive-pass-color');
+			map.style.removeProperty('--fwlive-deny-color');
+			map.removeAttribute('data-tint-fallback');
+		}
+
 		const hadPass = tr.classList.contains('fwlive-row-pass');
 		const hadDeny = tr.classList.contains('fwlive-row-deny');
 		const probeClass = hadDeny ? 'fwlive-row-deny' : 'fwlive-row-pass';
@@ -676,6 +737,7 @@ return view.extend({
 		this.updateDetailToggleUi();
 		this.renderThead();
 		this.updateHash(this.readFilters());
+		this.updateAdaptiveBanner();
 		this.renderRows(true);
 	},
 
@@ -712,14 +774,15 @@ return view.extend({
 		if (hasExtra) details.open = true;
 	},
 
-	onRowClick(rowId, ev) {
+	onRowClick(rowId, ev, eventKey) {
 		if (this.viewMode !== 'simple') return;
 
 		if (ev && ev.target && ev.target.closest && ev.target.closest('a.fwlive-filter-link'))
 			return;
 
 		const focusRowId = expansionButtonRowId(ev && ev.currentTarget);
-		this.expandedRowId = this.expandedRowId === rowId ? null : rowId;
+		const identity = eventKey == null ? String(rowId) : String(eventKey);
+		this.expandedRowId = this.expandedRowId === identity ? null : identity;
 		this.renderRows(true, focusRowId);
 	},
 
@@ -739,6 +802,18 @@ return view.extend({
 			const res = await callFwliveRules();
 			if (!this.isCurrentPollEpoch(epoch)) return;
 			this.rulesMap = (res && res.rules) || {};
+			this.ruleTargets =
+				res && res.targets && typeof res.targets === 'object' && !Array.isArray(res.targets)
+					? res.targets
+					: {};
+			/* Older helpers have no fold markers; retain their legacy map behavior. */
+			this.ruleTargetFolds =
+				res &&
+				res.target_folds &&
+				typeof res.target_folds === 'object' &&
+				!Array.isArray(res.target_folds)
+					? res.target_folds
+					: null;
 			this.rulesMapTruncated = !!(res && res.truncated === true);
 			this.rulesMapLoaded = true;
 			this.firewallBackend = (res && res.backend) || 'nft';
@@ -885,7 +960,8 @@ return view.extend({
 				readGeneration !== this.loggingStatusReadGeneration
 			)
 				return;
-			/* Keep last-known toolbar; unknown until the first successful fetch. */
+			/* Keep last-known toolbar on refresh failure. First-fetch failure
+			 * leaves status unknown and sets loggingNotice for the toolbar. */
 			if (!this.loggingNotice) {
 				this.loggingNotice = this.loggingStatus
 					? _('Could not refresh logging status; showing the last known state.')
@@ -927,13 +1003,12 @@ return view.extend({
 			this.loggingNoticeFail = false;
 			this._loggingNoticeFromToggle = !!this.loggingNotice;
 			if (opts.onSuccess) opts.onSuccess(res);
-			if (this.loggingStatus && typeof opts.wanLog === 'boolean')
-				this.loggingStatus = Object.assign({}, this.loggingStatus, {
-					wan_log: opts.wanLog
-				});
 			await this.loadLoggingStatus();
-		} catch (_e) {
-			this.loggingNotice = opts.catchNotice();
+		} catch (e) {
+			this.loggingNotice =
+				typeof opts.catchNotice === 'function'
+					? opts.catchNotice(e)
+					: _('Could not reach the router; check the current logging state.');
 			this.loggingNoticeFail = true;
 			this._loggingNoticeFromToggle = true;
 			await this.loadLoggingStatus();
@@ -948,7 +1023,6 @@ return view.extend({
 
 	async handleEnableLogging() {
 		return this.runLoggingToggle({
-			wanLog: true,
 			call: () => callFwliveEnableLogging(),
 			initialUi: () => {
 				this.updateEmptyStateUi();
@@ -963,19 +1037,28 @@ return view.extend({
 						)
 					: _('WAN logging is already enabled.'),
 			onSuccess: () => logging.persistConsentDismissed(),
-			catchNotice: () => _('Administrator access is required to enable logging.')
+			catchNotice: (err) =>
+				logging.toggleRpcCatchNotice(
+					err,
+					_('Administrator access is required to enable logging.'),
+					_('Could not reach the router; check the current logging state.')
+				)
 		});
 	},
 
 	async handleDisableLogging() {
 		return this.runLoggingToggle({
-			wanLog: false,
 			call: () => callFwliveDisableLogging(),
 			initialUi: () => this.updateLoggingToolbarUi(),
 			failureNotice: (res) =>
 				logging.toggleFailureNotice(res && res.error, _('Could not disable logging.')),
 			successNotice: (res) => (res.changed ? _('WAN drop/reject logging is off.') : ''),
-			catchNotice: () => _('Administrator access is required to disable logging.')
+			catchNotice: (err) =>
+				logging.toggleRpcCatchNotice(
+					err,
+					_('Administrator access is required to disable logging.'),
+					_('Could not reach the router; check the current logging state.')
+				)
 		});
 	},
 
@@ -1033,10 +1116,15 @@ return view.extend({
 		const sig = this.loggingUiSignature();
 		if (sig === this._loggingToolbarSig) return;
 
+		const focused = logging.captureFocus(
+			bar,
+			typeof document !== 'undefined' ? document.activeElement : null
+		);
 		logging.renderToolbar(bar, this.loggingState(), {
 			onEnable: () => this.handleEnableLogging(),
 			onDisable: () => this.handleDisableLogging()
 		});
+		logging.restoreFocus(bar, focused);
 		this._loggingToolbarSig = sig;
 	},
 
@@ -1048,10 +1136,24 @@ return view.extend({
 		if (sig === this._loggingEmptySig) return;
 
 		const visible = empty.style.display !== 'none';
+		const focused = logging.captureFocus(
+			empty,
+			typeof document !== 'undefined' ? document.activeElement : null
+		);
 		logging.renderEmptyState(empty, this.loggingState(), {
 			onEnable: () => this.handleEnableLogging(),
 			onDismissConsent: (persist) => this.handleDismissConsent(persist)
 		});
+		logging.restoreFocus(empty, focused);
+		/* Consent Enable disappears once logging is on. The replacement is the toolbar control. */
+		if (
+			focused &&
+			(focused.action === 'enable' || focused.action === 'disable') &&
+			!logging.hasLoggingAction(empty, focused.action)
+		) {
+			const bar = document.getElementById('fwlive-logging-bar');
+			logging.restoreFocus(bar, focused);
+		}
 		if (visible) empty.style.display = 'block';
 		this._loggingEmptySig = sig;
 	},
@@ -1070,19 +1172,58 @@ return view.extend({
 		return log.formatRuleLabel(hint);
 	},
 
+	resolveRuleTarget(hint) {
+		if (!hint) return '';
+
+		const own = Object.prototype.hasOwnProperty;
+		if (own.call(this.ruleTargets, hint) && typeof this.ruleTargets[hint] === 'string')
+			return this.ruleTargets[hint];
+		/* An exact label must not inherit a different rule's case-folded target. */
+		if (own.call(this.rulesMap, hint) && typeof this.rulesMap[hint] === 'string') return '';
+
+		const slug = hint.toLowerCase();
+		if (this.ruleTargetFolds) {
+			const foldKey = slug.replace(/_/g, '-');
+			if (!own.call(this.ruleTargetFolds, foldKey) || this.ruleTargetFolds[foldKey] !== true)
+				return '';
+		}
+		if (own.call(this.ruleTargets, slug) && typeof this.ruleTargets[slug] === 'string')
+			return this.ruleTargets[slug];
+
+		return '';
+	},
+
 	enrichEntry(row) {
 		row.rule_label = this.resolveRuleLabel(row.rule_hint);
+		row.rule_target = this.resolveRuleTarget(row.rule_hint);
 		return row;
 	},
 
 	refreshBufferedRuleLabels() {
 		let changed = false;
-		for (let i = 0; i < this.entries.length; i++) {
-			const row = this.entries[i];
-			const label = this.resolveRuleLabel(row.rule_hint);
-			if (row.rule_label !== label) {
-				row.rule_label = label;
-				changed = true;
+		const populations = [this.entries];
+		if (this.lastPaintedEntries && this.lastPaintedEntries !== this.entries)
+			populations.push(this.lastPaintedEntries);
+		if (
+			this.pausedEntries &&
+			this.pausedEntries !== this.entries &&
+			this.pausedEntries !== this.lastPaintedEntries
+		)
+			populations.push(this.pausedEntries);
+		for (let p = 0; p < populations.length; p++) {
+			const entries = populations[p];
+			for (let i = 0; i < entries.length; i++) {
+				const row = entries[i];
+				const label = this.resolveRuleLabel(row.rule_hint);
+				const target = this.resolveRuleTarget(row.rule_hint);
+				if (row.rule_label !== label) {
+					row.rule_label = label;
+					changed = true;
+				}
+				if (row.rule_target !== target) {
+					row.rule_target = target;
+					changed = true;
+				}
 			}
 		}
 
@@ -1094,22 +1235,164 @@ return view.extend({
 		return changed;
 	},
 
-	normalizePollBatch(raw) {
+	normalizePollBatch(raw, fileLookbackRows, mergePausedRows = false) {
 		const normalized = [];
-		const seen = {};
+		const seen = new Set();
+		const trackHistory = mergePausedRows || !!this.clearedEntryKeys;
+		const previousKeys = this.recentEntryKeys;
 		let pollNew = 0;
 
 		for (let i = 0; i < raw.length; i++) {
 			if (!log.isFirewallEvent(raw[i])) continue;
 
-			const row = this.enrichEntry(log.normalizeEntry(raw[i]));
-			if (seen[row.id]) continue;
-			seen[row.id] = true;
-			if (this.rememberSessionId(row.id)) pollNew++;
+			const row = this.enrichEntry(log.normalizeEntry(raw[i], 'ms'));
+			/* Keep the original time precision: logd can reuse IDs after restart. */
+			const fileMatch =
+				typeof row.id === 'string' &&
+				/^log:file:([0-9]+):([0-9]+):([0-9]+):(0|[1-9][0-9]*)$/.exec(row.id);
+			const isFileRow = !!fileMatch;
+			const incarnation = isFileRow
+				? this.fileIncarnationForId(fileMatch[1] + ':' + fileMatch[2] + ':' + fileMatch[3])
+				: null;
+			const isLookback = !!(fileLookbackRows && fileLookbackRows.has(raw[i]));
+			const clearKey = isFileRow
+				? JSON.stringify([row.id, raw[i].time, row.message, incarnation])
+				: JSON.stringify([row.id, raw[i].time, row.message]);
+			if (seen.has(clearKey)) continue;
+			seen.add(clearKey);
+			if (this.clearedEntryKeys && this.clearedEntryKeys.has(clearKey)) continue;
+			/* Free-text search enumerates row fields; this identity is private. */
+			const pollTimeMs = Number(raw[i].time);
+			const privateProperties = {
+				_clearKey: { value: clearKey },
+				_pollTimeMs: {
+					value: row.timestamp != null && Number.isFinite(pollTimeMs) ? pollTimeMs : null
+				}
+			};
+			if (isFileRow) privateProperties._fileIncarnation = { value: incarnation };
+			if (isLookback) privateProperties._fileLookback = { value: true };
+			if (trackHistory)
+				privateProperties._previouslyObserved = { value: !!previousKeys?.has(clearKey) };
+			Object.defineProperties(row, privateProperties);
+			const sessionNew = this.rememberSessionEvent(clearKey);
+			if (sessionNew) pollNew++;
 			normalized.push(row);
 		}
 
+		/* Update only after checking overlap against the pre-poll history. */
+		this.rememberRecentEntryKeys(seen);
 		return { rows: normalized, pollNew: pollNew };
+	},
+
+	/* File metadata and offset history must outlive the bounded event histories
+	 * that refer to them. Collect references only when admitting cache entries. */
+	referencedFileHistory() {
+		const ids = new Set();
+		const incarnations = new Set();
+		const addKey = (key) => {
+			if (typeof key !== 'string' || !key.startsWith('["log:file:')) return;
+			let parts;
+			try {
+				parts = JSON.parse(key);
+			} catch (_e) {
+				return;
+			}
+			const match = /^log:file:([0-9]+:[0-9]+:[0-9]+):(0|[1-9][0-9]*)$/.exec(parts[0]);
+			if (!match || !Number.isSafeInteger(parts[3]) || parts[3] < 0) return;
+			ids.add(match[1]);
+			incarnations.add(match[1] + ':' + parts[3]);
+		};
+		if (this.recentEntryKeys) for (const key of this.recentEntryKeys) addKey(key);
+		if (this.clearedEntryKeys) for (const key of this.clearedEntryKeys) addKey(key);
+		for (const rows of [this.entries, this.lastPaintedEntries, this.pausedEntries])
+			if (rows) for (const row of rows) addKey(row._clearKey);
+		return { ids: ids, incarnations: incarnations };
+	},
+
+	pruneFileHistory(cache, pinned) {
+		let spare = 0;
+		for (const id of cache.keys()) if (!pinned.has(id)) spare++;
+		for (const id of cache.keys()) {
+			if (spare <= 8) break;
+			if (!pinned.has(id)) {
+				cache.delete(id);
+				spare--;
+			}
+		}
+	},
+
+	observeFileSnapshot(snapshot) {
+		if (
+			!snapshot ||
+			typeof snapshot !== 'object' ||
+			typeof snapshot.id !== 'string' ||
+			!/^[0-9]+:[0-9]+:[0-9]+$/.test(snapshot.id) ||
+			typeof snapshot.size !== 'string' ||
+			!/^(0|[1-9][0-9]*)$/.test(snapshot.size)
+		)
+			return;
+
+		if (!this.fileSnapshots) this.fileSnapshots = new Map();
+		let previous = this.fileSnapshots.get(snapshot.id);
+		const admitted = !previous;
+		if (!previous) {
+			/* Rows observed without metadata use incarnation zero. Preserve that
+			 * identity when metadata first becomes available for a retained row. */
+			const incarnation =
+				this.nextFileIncarnation && this.referencedFileHistory().ids.has(snapshot.id)
+					? 0
+					: this.nextFileIncarnation++;
+			previous = { size: snapshot.size, incarnation: incarnation };
+			this.fileSnapshots.set(snapshot.id, previous);
+		} else {
+			const shrank = compareDecimalStrings(snapshot.size, previous.size) < 0;
+			if (shrank) previous.incarnation = this.nextFileIncarnation++;
+			previous.size = snapshot.size;
+			/* Refresh insertion order so recently active identities survive the bound. */
+			this.fileSnapshots.delete(snapshot.id);
+			this.fileSnapshots.set(snapshot.id, previous);
+		}
+		if (admitted && this.fileSnapshots.size > 8)
+			this.pruneFileHistory(this.fileSnapshots, this.referencedFileHistory().ids);
+	},
+
+	fileIncarnationForId(id) {
+		const state = this.fileSnapshots && this.fileSnapshots.get(id);
+		return state ? state.incarnation : 0;
+	},
+
+	observeFileRows(raw) {
+		const lookbackRows = new WeakSet();
+		if (!this.fileOffsetHighWater) this.fileOffsetHighWater = new Map();
+		let admitted = false;
+		for (let i = 0; i < raw.length; i++) {
+			const item = raw[i];
+			if (!item || typeof item.id !== 'string') continue;
+			const match = /^(?:log:)?file:([0-9]+:[0-9]+:[0-9]+):(0|[1-9][0-9]*)$/.exec(item.id);
+			if (!match) continue;
+			const identity = match[1];
+			const incarnation = this.fileIncarnationForId(identity);
+			const key = identity + ':' + incarnation;
+			const offset = match[2];
+			const highWater = this.fileOffsetHighWater.get(key);
+			const order = highWater == null ? 1 : compareDecimalStrings(offset, highWater.offset);
+			if (highWater == null) admitted = true;
+			const replay =
+				order === 0 && item.time === highWater.time && item.msg === highWater.msg;
+			if (order < 0 || replay) lookbackRows.add(item);
+			const current =
+				order > 0 || (order === 0 && !replay)
+					? { offset: offset, time: item.time, msg: item.msg }
+					: highWater;
+			this.fileOffsetHighWater.delete(key);
+			this.fileOffsetHighWater.set(key, current);
+		}
+		if (admitted && this.fileOffsetHighWater.size > 8)
+			this.pruneFileHistory(
+				this.fileOffsetHighWater,
+				this.referencedFileHistory().incarnations
+			);
+		return lookbackRows;
 	},
 
 	/* Keep RPC timing and reply acquisition separate from view-state mutation. */
@@ -1133,6 +1416,8 @@ return view.extend({
 	/* Caller must discard stale epochs before this synchronous application.
 	 * This updates transport/adaptive state, summary/banner UI, rows, and buffer. */
 	failPollReply(rtt, errorCode) {
+		this.serverTruncated = 0;
+		this.serverFileByteLimited = false;
 		this.lastPollError = true;
 		this.lastPollErrorCode = typeof errorCode === 'string' ? errorCode : null;
 		this.lastBatchNewIdCount = 0;
@@ -1170,11 +1455,16 @@ return view.extend({
 		else if (reply.adaptive === 1 || reply.adaptive === true) this.serverAdaptive = 1;
 		else this.serverAdaptive = undefined;
 		this.serverTruncated = reply.truncated ? 1 : 0;
+		this.serverFileByteLimited = reply.file_byte_limited === 1;
 		this.serverShed =
 			reply.shed && typeof reply.shed === 'object' && !Array.isArray(reply.shed)
 				? reply.shed
 				: null;
 		this.lastPollReturnedMessages = raw.length;
+		/* A same-inode size decrease confirms truncation. An offset moving
+		 * backward alone may just be the bounded lookback window. */
+		this.observeFileSnapshot(reply.file_snapshot);
+		const fileLookbackRows = this.observeFileRows(raw);
 		if (
 			this.serverAdaptive === 1 &&
 			typeof reply.effective_limit === 'number' &&
@@ -1188,7 +1478,9 @@ return view.extend({
 
 		this.notePollRtt(rtt, false);
 		this.updateAdaptiveBanner();
-		if (this.clientBackoffEnabled()) {
+		/* Server summaries cover the raw sample and cannot honor a browser Clear.
+		 * Keep rows after Clear; cadence backoff and render throttling still apply. */
+		if (this.clientBackoffEnabled() && !this.clearedEntryKeys) {
 			if (this.summaryMode) {
 				this.summaryData =
 					reply.summary &&
@@ -1202,7 +1494,12 @@ return view.extend({
 			}
 		}
 
-		const batch = this.normalizePollBatch(raw);
+		const resumeBufferedRows = resumeMerge || context.pausedAtStart;
+		const batch = this.normalizePollBatch(
+			raw,
+			fileLookbackRows,
+			this.tablePaused || resumeBufferedRows
+		);
 		this.lastBatchNewIdCount = batch.pollNew;
 		this.lastSuccessfulBatchEmpty = batch.rows.length === 0;
 		if (batch.rows.length) this.lastNonEmptyBatchAt = this.nowMs();
@@ -1211,7 +1508,7 @@ return view.extend({
 		this.entries = buffer.applyFetchedEntries(this.entries, batch.rows, {
 			/* buffer.js retains its public paused option; this is the view's table state. */
 			paused: this.tablePaused,
-			resumeMerge: resumeMerge || context.pausedAtStart,
+			resumeMerge: resumeBufferedRows || !!this.clearedEntryKeys,
 			rowLimit: this.rowLimit,
 			fetchLinesMax: constants.FETCH_LINES_MAX
 		});
@@ -1255,11 +1552,33 @@ return view.extend({
 		}
 	},
 
-	rememberSessionId(id) {
-		if (!this.sessionSeen) this.sessionSeen = new Set();
-		if (this.sessionSeen.has(id)) return false;
+	/* Each backend gets a full bounded window, including during live merge
+	 * after Clear. Touching a key updates its source's eviction order. */
+	rememberRecentEntryKeys(keys) {
+		if (!keys.size) return;
+		if (!this.recentEntryKeys) this.recentEntryKeys = new Set();
+		if (!this.recentKeysBySource) this.recentKeysBySource = [new Set(), new Set()];
+		const cap = Math.max(this.rowLimit * 2, constants.FETCH_LINES_MAX);
+		for (const key of keys) {
+			const source = key.startsWith('["log:file:') ? 1 : 0;
+			const history = this.recentKeysBySource[source];
+			this.recentEntryKeys.delete(key);
+			history.delete(key);
+			this.recentEntryKeys.add(key);
+			history.add(key);
+			while (history.size > cap) {
+				const oldest = history.values().next().value;
+				history.delete(oldest);
+				this.recentEntryKeys.delete(oldest);
+			}
+		}
+	},
 
-		this.sessionSeen.add(id);
+	rememberSessionEvent(key) {
+		if (!this.sessionSeen) this.sessionSeen = new Set();
+		if (this.sessionSeen.has(key)) return false;
+
+		this.sessionSeen.add(key);
 		const cap = Math.max(this.rowLimit * 2, constants.FETCH_LINES_MAX);
 		while (this.sessionSeen.size > cap) {
 			const oldest = this.sessionSeen.values().next().value;
@@ -1288,16 +1607,17 @@ return view.extend({
 		}
 
 		const cap = this.ingestCap();
-		if (this.entries.length >= cap && cap > 0) bits.push(_('buffer full'));
+		if (this.tablePaused && this.entries.length >= cap && cap > 0) bits.push(_('buffer full'));
 		if (this.ensureRenderScheduler().isFloodSuppressed())
 			bits.push(_('table refresh throttled'));
 		if (this.weakDevice && this.rowLimit > constants.WEAK_DEVICE_DISPLAY_ROW_CAP)
 			bits.push(
 				_('display limited to %d rows').format(constants.WEAK_DEVICE_DISPLAY_ROW_CAP)
 			);
-		if (this.degradedSampling) bits.push(_('polling slowed'));
-		if (this.serverTruncated) bits.push(_('server limited fetch'));
-		if (this.resolveLoadShed) bits.push(_('hostname lookup paused'));
+		if (this.diagnosticMode && this.degradedSampling) bits.push(_('polling slowed'));
+		if (this.serverFileByteLimited || (this.diagnosticMode && this.serverTruncated))
+			bits.push(_('server limited fetch'));
+		if (this.diagnosticMode && this.resolveLoadShed) bits.push(_('hostname lookup paused'));
 		if (!this.tablePaused && !this.followLive)
 			bits.push(_('scroll frozen — scroll to top to follow live'));
 		return bits.length ? ' — ' + bits.join(', ') : '';
@@ -1361,6 +1681,7 @@ return view.extend({
 		if (this.renderScheduler) return this.renderScheduler;
 		this.renderScheduler = renderScheduler.create({
 			getEpoch: () => this.currentPollEpoch(),
+			isPaused: () => !!this.tablePaused,
 			render: (force) => this.renderRows(force),
 			renderCost: renderPolicy.renderCost,
 			now: () => this.nowMs(),
@@ -1417,6 +1738,9 @@ return view.extend({
 
 	disposeView() {
 		this.viewDisposed = true;
+		this.lastPaintedEntries = null;
+		this.pausedEntries = null;
+		this.invalidateFilteredRows();
 		if (this.pollCoordinator) this.pollCoordinator.dispose();
 		if (this.renderScheduler) this.renderScheduler.dispose();
 		this.resolveGeneration = (this.resolveGeneration || 0) + 1;
@@ -1467,13 +1791,25 @@ return view.extend({
 			parts.push(
 				_('Polling slowed: the router is responding slowly, so polls run less often.')
 			);
+		if (this.serverFileByteLimited)
+			parts.push(
+				_(
+					'Configured System Log file exceeded the byte limit. Only its most recent bytes were read.'
+				)
+			);
 		if (this.serverShed && this.serverShed.limit)
 			parts.push(
 				_(
 					'Server limited fetch: the router is under load; at most %d log lines per poll.'
 				).format(this.serverShed.limit)
 			);
-		else if (this.serverTruncated)
+		else if (
+			this.serverTruncated &&
+			(!this.serverFileByteLimited ||
+				(this.lastPollEffectiveLimit !== null &&
+					this.lastPollRequestedLines !== null &&
+					this.lastPollEffectiveLimit < this.lastPollRequestedLines))
+		)
 			parts.push(
 				_('Server limited fetch: this poll returned fewer lines to protect the router.')
 			);
@@ -1492,7 +1828,7 @@ return view.extend({
 		const el = document.getElementById('fwlive-adaptive');
 		if (!el) return;
 
-		const parts = this.adaptiveBannerParts();
+		const parts = !this.diagnosticMode || this.summaryMode ? [] : this.adaptiveBannerParts();
 
 		if (parts.length) {
 			el.style.display = 'block';
@@ -1540,7 +1876,7 @@ return view.extend({
 		const body = document.getElementById('fwlive-summary-body');
 		if (!card || !body) return;
 		const summary = this.summaryData;
-		const lines = [_('Showing a compact summary of the top of the shown sample.')];
+		const lines = [_('Fetched sample, before table filters and display limits.')];
 		if (!summary || typeof summary !== 'object') {
 			lines.push(_('Summary data is unavailable; show rows to inspect the sample.'));
 		} else if (summary.truncated) {
@@ -1591,6 +1927,7 @@ return view.extend({
 		this.summaryData =
 			summary && typeof summary === 'object' && !Array.isArray(summary) ? summary : null;
 		this.renderSummary();
+		this.updateAdaptiveBanner();
 	},
 
 	leaveSummaryMode() {
@@ -1599,6 +1936,7 @@ return view.extend({
 		this.summaryRowsShown = false;
 		this.summaryData = null;
 		this.updateSummaryUi();
+		this.updateAdaptiveBanner();
 		if (this.tablePaused) {
 			this.syncEmptyScrollVisibility(this.filteredRowsState().rows.length);
 			this.updateStatus();
@@ -1646,18 +1984,23 @@ return view.extend({
 	invalidateFilteredRows() {
 		/* Use after in-place edits: free-text query matching reads every row field. */
 		this.filteredRowsCache = null;
+		this.bufferRowsCache = null;
 	},
 
 	/* Internal shared result: consumers must treat the state and rows as read-only.
 	 * filteredRows() provides an array copy for callers that need to mutate it. */
-	filteredRowsState() {
+	filteredRowsState(bufferOnly) {
 		/* Poll ingest and limit trimming replace the array, even at equal length.
 		 * Rule-label edits invalidate explicitly because query matches all fields. */
 		const filters = this.readFilters();
 		const filterKey = JSON.stringify(filters);
 		const rowCap = this.displayRowCap();
-		const entries = this.entries;
-		const cached = this.filteredRowsCache;
+		const entries =
+			!bufferOnly && this.tablePaused && this.pausedEntries !== null
+				? this.pausedEntries
+				: this.entries;
+		const useBufferCache = !!bufferOnly && entries !== this.pausedEntries;
+		const cached = useBufferCache ? this.bufferRowsCache : this.filteredRowsCache;
 
 		if (
 			cached &&
@@ -1679,7 +2022,8 @@ return view.extend({
 			matchCount: matching.length,
 			rows: matching.slice(-rowCap).reverse()
 		};
-		this.filteredRowsCache = state;
+		if (useBufferCache) this.bufferRowsCache = state;
+		else this.filteredRowsCache = state;
 		return state;
 	},
 
@@ -1713,22 +2057,26 @@ return view.extend({
 
 	compactCountText(filtered) {
 		const stored = this.entries.length;
-		/* Keep the stored-buffer denominator tied to the user's Limit. A weak
-		 * device's rendered-row cap is called out separately in statusSuffix(). */
-		const limit = this.rowLimit;
+		/* Live mode keeps the stored-buffer denominator tied to the user's Limit.
+		 * While paused, use the real ingest cap; a weak device's rendered-row cap
+		 * is called out separately in statusSuffix(). */
+		const limit = this.tablePaused ? this.ingestCap() : this.rowLimit;
 		const stale = this.stalenessHint();
 		const suffix = this.statusSuffix() + (stale ? ' — ' + stale : '');
 		/* The filter state contains both visible rows and the full match count, so
 		 * paused status can report matches beyond the display cap without rescanning. */
 		const state =
 			filtered && Array.isArray(filtered.rows) ? filtered : this.filteredRowsState();
-		const shown = this.tablePaused ? state.matchCount : state.rows.length;
+		const shown = this.tablePaused
+			? (this.pausedEntries !== null ? this.filteredRowsState(true) : state).matchCount
+			: state.rows.length;
 
 		if (this.pauseBufferLoading && stored === 0) return _('loading…') + suffix;
 
 		if (shown) return _('%d matching · %d/%d stored').format(shown, stored, limit) + suffix;
 
-		if (stored) return _('0 matching · %d/%d stored').format(stored, limit) + suffix;
+		if (stored || this.serverFileByteLimited)
+			return _('0 matching · %d/%d stored').format(stored, limit) + suffix;
 
 		return '';
 	},
@@ -1736,6 +2084,10 @@ return view.extend({
 	/* No reply is a transport failure; a typed code means rpcd answered. */
 	pollErrorText(suffix) {
 		const code = this.lastPollErrorCode;
+		if (code === 'poll_access_denied')
+			return _('Live polling requires permission to read the system log.');
+		if (code === 'poll_auth_unavailable')
+			return _('Could not verify permissions for live polling — retrying…') + suffix;
 		if (INSTALL_POLL_ERRORS.indexOf(code) >= 0)
 			return _('Installation is incomplete. Reinstall luci-app-fwlive.');
 		if (code) return _('The router could not read the firewall log — retrying…') + suffix;
@@ -1778,7 +2130,7 @@ return view.extend({
 		const n =
 			constants.ROW_LIMIT_OPTIONS.indexOf(limit) >= 0 ? limit : constants.DEFAULT_ROW_LIMIT;
 		this.rowLimit = n;
-		if (!this.tablePaused && this.entries.length > n) this.entries = this.entries.slice(-n);
+		if (!this.tablePaused) this.entries = buffer.mergeById(this.entries, [], n);
 	},
 
 	updateStreamControlsUi() {
@@ -1826,8 +2178,7 @@ return view.extend({
 		}
 
 		/* Paint the existing cache immediately; resolving only fills misses. */
-		if (this.tablePaused) this.updateStatus();
-		else this.renderRows(true);
+		this.renderRows(true);
 		if (this.showHostnames) this.resolveHostnamesForEntries(this.filteredRows());
 	},
 
@@ -1860,6 +2211,9 @@ return view.extend({
 		this.updateStreamControlsUi();
 
 		if (!wasPaused && this.tablePaused) {
+			/* Freeze the population actually used by the last paint, not a poll
+			 * that may have completed while its animation frame was still queued. */
+			this.pausedEntries = this.lastPaintedEntries || [];
 			this.pauseBufferLoading = true;
 			this.updateStatus();
 			this.requestPoll()
@@ -1875,6 +2229,8 @@ return view.extend({
 		}
 
 		if (wasPaused && !this.tablePaused) {
+			this.pausedEntries = null;
+			this.bufferRowsCache = null;
 			this.pauseBufferLoading = false;
 			this.fillingBuffer = false;
 			this.followLive = true;
@@ -1884,13 +2240,55 @@ return view.extend({
 			this.requestPoll()
 				.then(() => {
 					/* A hide/show bump abandons this epoch; the catch-up poll paints. */
-					if (epoch === this.currentPollEpoch()) {
-						this.resolvePaintPending = false;
-						this.renderRows(true);
+					if (epoch !== this.currentPollEpoch()) return;
+					/* Pause can be pressed again before this RPC returns. */
+					if (this.tablePaused) {
+						this.updateStatus();
+						return;
 					}
+					this.resolvePaintPending = false;
+					this.renderRows(true);
 				})
 				.catch(function () {});
 		}
+	},
+
+	onClearEntriesClick() {
+		/* Preserve earlier suppression across source changes and repeated Clear,
+		 * bounded separately for each backend. Include what was actually painted
+		 * or frozen as well as the current live buffer. */
+		const histories = [new Set(), new Set()];
+		const add = (key) => {
+			if (!key) return;
+			const history = histories[key.startsWith('["log:file:') ? 1 : 0];
+			history.delete(key);
+			history.add(key);
+		};
+		if (this.clearedEntryKeys) for (const key of this.clearedEntryKeys) add(key);
+		if (this.recentEntryKeys) for (const key of this.recentEntryKeys) add(key);
+		for (const rows of [this.entries, this.lastPaintedEntries, this.pausedEntries])
+			if (rows) for (const row of rows) add(row._clearKey);
+		const cap = Math.max(this.rowLimit * 2, constants.FETCH_LINES_MAX);
+		for (const history of histories)
+			while (history.size > cap) history.delete(history.values().next().value);
+		this.clearedEntryKeys = new Set([...histories[0], ...histories[1]]);
+		this.entries = [];
+		this.lastPaintedEntries = this.entries;
+		if (this.tablePaused) this.pausedEntries = this.entries;
+		this.expandedRowId = null;
+		this.lastBatchNewIdCount = 0;
+		this.fillingBuffer = false;
+		this.pauseBufferLoading = false;
+		this.invalidateFilteredRows();
+		this.ensureRenderScheduler().resetBudget();
+		if (this.summaryMode) {
+			this.summaryMode = false;
+			this.summaryRowsShown = false;
+			this.summaryData = null;
+			this.updateSummaryUi();
+			this.updateAdaptiveBanner();
+		}
+		this.renderRows(true);
 	},
 
 	onRowLimitChange(ev) {
@@ -2268,20 +2666,22 @@ return view.extend({
 				hostnameCache: this.hostnameCache
 			},
 			{
-				onRowClick: (rowId, ev) => this.onRowClick(rowId, ev),
+				onRowClick: (rowId, ev, eventKey) => this.onRowClick(rowId, ev, eventKey),
 				onFilterClick: (field, value, ev) => this.filterClick(field, value, ev),
 				actionRowTintClass: (action) => this.actionRowTintClass(action)
 			}
 		);
-		const expansionFocusKept = restoreExpansionFocus(body, restoreRowId, activeElement);
+		let rowControlFocusKept = restoreExpansionFocus(body, restoreRowId, activeElement);
+		if (!rowControlFocusKept) rowControlFocusKept = restoreFilterLinkFocus(body, activeElement);
 		if (force && !this.isTabHidden()) this.resolvePaintPending = false;
 
 		if (scroll) {
-			if (!this.tablePaused && this.followLive && !expansionFocusKept) scroll.scrollTop = 0;
+			if (!this.tablePaused && this.followLive && !rowControlFocusKept) scroll.scrollTop = 0;
 			else scroll.scrollTop = prevScroll;
 		}
 
 		this.ensureRenderScheduler().markRendered(rows);
+		if (!this.tablePaused) this.lastPaintedEntries = filtered.entries;
 
 		if (rows.length && this.rowTintEnabled() && !this.tintProbeDone) {
 			const runProbe = () => {
@@ -2360,6 +2760,9 @@ return view.extend({
 		const pauseBtn = document.getElementById('fwlive-pause');
 		if (pauseBtn) pauseBtn.addEventListener('click', this.onPauseClick.bind(this));
 
+		const clearBtn = document.getElementById('fwlive-clear');
+		if (clearBtn) clearBtn.addEventListener('click', this.onClearEntriesClick.bind(this));
+
 		const limitSel = document.getElementById('fwlive-limit');
 		if (limitSel) limitSel.addEventListener('change', this.onRowLimitChange.bind(this));
 
@@ -2426,7 +2829,11 @@ return view.extend({
 			}
 
 			try {
-				await this.resolveHostnamesForEntries(this.filteredRows());
+				Promise.resolve(this.resolveHostnamesForEntries(this.filteredRows())).catch(
+					function () {
+						/* resolve unavailable — show IPs */
+					}
+				);
 			} catch (_e) {
 				/* resolve unavailable — show IPs */
 			}
@@ -2492,7 +2899,10 @@ return view.extend({
 						{
 							'id': 'fwlive-fetch-mode',
 							'class': 'cbi-input-select',
-							'aria-controls': 'fwlive-manual-lines'
+							'aria-controls': 'fwlive-manual-lines',
+							'title': _(
+								'Auto reads extra kernel log lines so the table can fill; it is not the same as Limit.'
+							)
 						},
 						this.fetchModeOptions()
 					)
@@ -2560,12 +2970,17 @@ return view.extend({
 					]),
 					E('li', {}, [
 						_(
+							'Clear empties the table. Already seen events stay hidden; new ones still appear.'
+						)
+					]),
+					E('li', {}, [
+						_(
 							'Enable logging turns on WAN zone drop/reject logging only (same as Network → Firewall). It does not add rules or log normal LAN browsing.'
 						)
 					]),
 					E('li', {}, [
 						_(
-							'Display options set Limit, Fetch budget, Maximum raw lines, row tint, palette, and hostnames.'
+							'Display options set Limit, row tint, palette, and hostnames. Fetch budget is in Detail view.'
 						)
 					]),
 					E('li', {}, [
@@ -2575,7 +2990,7 @@ return view.extend({
 					]),
 					E('li', {}, [
 						_(
-							'Fetch budget controls raw log lines per poll. Auto derives from Limit; Manual selects a bounded maximum.'
+							'Limit is how many events the table keeps. In Detail view, Fetch budget Auto reads extra kernel log lines so the table can fill; Manual selects that read size.'
 						)
 					]),
 					E('li', {}, [
@@ -2600,7 +3015,7 @@ return view.extend({
 					]),
 					E('li', {}, [
 						_(
-							'The rate shown for WAN logging is the firewall zone log_limit. OpenWrt defaults to 10/minute when no explicit limit is configured; fwlive does not impose this cap.'
+							'The rate shown for WAN logging is the configured WAN zone log_limit, not proof the running fw4 supports it. The fw4 bundled with OpenWrt 23.05.5 ignores this option. Kernel/logd may still constrain total log volume; fwlive does not impose a limit.'
 						)
 					]),
 					E('li', { 'id': 'fwlive-manual-test' }, []),
@@ -2701,6 +3116,16 @@ return view.extend({
 								'type': 'button'
 							},
 							[_('Pause')]
+						),
+						E(
+							'button',
+							{
+								'id': 'fwlive-clear',
+								'class': 'cbi-button fwlive-btn-ghost',
+								'type': 'button',
+								'title': _('Remove shown events. New events still appear.')
+							},
+							[_('Clear')]
 						),
 						E('span', { 'id': 'fwlive-logging-bar', 'class': 'fwlive-logging-bar' }, [])
 					]),
@@ -2932,8 +3357,6 @@ return view.extend({
 		this.hostnameCache = new Map();
 		this.hostnameFailed = new Map();
 		this.resolveGeneration = 0;
-		this.lastPollError = false;
-		this.lastPollErrorCode = null;
 		this.applyHash();
 		this.attachHandlers();
 		this.applyRowTintMode();
@@ -2952,5 +3375,6 @@ return view.extend({
 		if (testLi)
 			logging.renderManualTestNodes(testLi, { firewallBackend: this.firewallBackend }, {});
 		if (this.showHostnames) this.resolveHostnamesForEntries(this.filteredRows());
+		if (this.summaryMode) this.renderSummary();
 	}
 });

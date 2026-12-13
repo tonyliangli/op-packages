@@ -4,10 +4,11 @@ api.set_default_cbi()
 local datatypes = api.datatypes
 
 m = Map()
-m.redirect = api.url("rule")
+m.redirect = api.url("rule") .. "?tab=shunt_rules"
 
 if not arg[1] or not m:get(arg[1]) then
 	luci.http.redirect(m.redirect)
+	return m
 end
 
 function m.on_before_save(self)
@@ -114,13 +115,18 @@ network:value("tcp,udp", "TCP UDP")
 network:value("tcp", "TCP")
 network:value("udp", "UDP")
 
+local lan_devs = api.get_lan_devices()
 source = s:option(DynamicList, "source", translate("Source"))
 source.description = "<ul><li>" .. translate("Example:")
-.. "</li><li>" .. translate("IP") .. ": 192.168.1.100"
+.. "</li><li>" .. translate("MAC") .. ": 00:00:00:FF:FF:FF (" .. translate("Only support Sing-Box.") .. " 1.14+)"
+.. "</li><li>" .. translate("IP") .. ": 192.168.1.100 / fd00::100"
 .. "</li><li>" .. translate("IP CIDR") .. ": 192.168.1.0/24"
 .. "</li><li>" .. translate("GeoIP") .. ": geoip:private"
 .. "</li></ul>"
 source.cast = "string"
+for _, dev in ipairs(lan_devs) do
+	source:value(dev.mac, dev.label)
+end
 source.cfgvalue = function(self, section)
 	local value
 	if self.tag_error[section] then
@@ -138,12 +144,13 @@ end
 source.validate = function(self, value, t)
 	local err = {}
 	for _, v in ipairs(value) do
+		v = api.trim(v or "")
 		local flag = false
-		if datatypes.ip4addr(v) then
+		if datatypes.ip4addr(v) or datatypes.ipmask4(v) or datatypes.ip6addr(v) or datatypes.ipmask6(v) or datatypes.macaddr(v) then
 			flag = true
 		end
 
-		if flag == false and v:find("geoip:") and v:find("geoip:") == 1 then
+		if flag == false and v:find("geoip:") == 1 then
 			flag = true
 		end
 
@@ -207,11 +214,11 @@ domain_list.validate = function(self, value)
 	return value
 end
 domain_list.description = "<br /><ul>"
-.. "<li>" .. translate("Plaintext: If this string matches any part of the targeting domain, this rule takes effet. Example: rule 'sina.com' matches targeting domain 'sina.com', 'sina.com.cn' and 'www.sina.com', but not 'sina.cn'.") .. "</li>"
-.. "<li>" .. translate("Regular expression: Begining with 'regexp:', the rest is a regular expression. When the regexp matches targeting domain, this rule takes effect. Example: rule 'regexp:\\.goo.*\\.com$' matches 'www.google.com' and 'fonts.googleapis.com', but not 'google.com'.") .. "</li>"
-.. "<li>" .. translate("Subdomain (recommended): Begining with 'domain:' and the rest is a domain. When the targeting domain is exactly the value, or is a subdomain of the value, this rule takes effect. Example: rule 'domain:v2ray.com' matches 'www.v2ray.com', 'v2ray.com', but not 'xv2ray.com'.") .. "</li>"
-.. "<li>" .. translate("Full domain: Begining with 'full:' and the rest is a domain. When the targeting domain is exactly the value, the rule takes effect. Example: rule 'domain:v2ray.com' matches 'v2ray.com', but not 'www.v2ray.com'.") .. "</li>"
-.. "<li>" .. translate("Pre-defined domain list: Begining with 'geosite:' and the rest is a name, such as geosite:google or geosite:cn.") .. "</li>"
+.. "<li>" .. translate("Plaintext: If this string matches any part of the targeting domain, this rule takes effect. Example: rule 'sina.com' matches targeting domain 'sina.com', 'sina.com.cn' and 'www.sina.com', but not 'sina.cn'.") .. "</li>"
+.. "<li>" .. translate("Regular expression: Beginning with 'regexp:', the rest is a regular expression. When the regexp matches targeting domain, this rule takes effect. Example: rule 'regexp:\\.goo.*\\.com$' matches 'www.google.com' and 'fonts.googleapis.com', but not 'google.com'.") .. "</li>"
+.. "<li>" .. translate("Subdomain (recommended): Beginning with 'domain:' and the rest is a domain. When the targeting domain is exactly the value, or is a subdomain of the value, this rule takes effect. Example: rule 'domain:v2ray.com' matches 'www.v2ray.com', 'v2ray.com', but not 'xv2ray.com'.") .. "</li>"
+.. "<li>" .. translate("Full domain: Beginning with 'full:' and the rest is a domain. When the targeting domain is exactly the value, the rule takes effect. Example: rule 'full:v2ray.com' matches 'v2ray.com', but not 'www.v2ray.com'.") .. "</li>"
+.. "<li>" .. translate("Pre-defined domain list: Beginning with 'geosite:' and the rest is a name, such as geosite:google or geosite:cn.") .. "</li>"
 .. "<li>"
 	.. translate("Sing-Box is compatible with Geo rules and rule-set. rule-set begin with 'rule-set:remote:' or 'rule-set:local:'.")
 	.. "<ul>"
@@ -219,7 +226,7 @@ domain_list.description = "<br /><ul>"
 		.. "<li>" .. translate("Such as:") .. "'rule-set:local:/usr/share/sing-box/geosite-cn.srs'" .. "</li>"
 	.. "</ul>"
 .. "</li>"
-.. "<li>" .. translate("Annotation: Begining with #") .. "</li>"
+.. "<li>" .. translate("Annotation: Beginning with #") .. "</li>"
 .. "</ul>"
 ip_list = s:option(TextValue, "ip_list", "IP")
 ip_list.rows = 10
@@ -233,8 +240,8 @@ ip_list.validate = function(self, value)
 --		elseif ipmask:find("ext:") and ipmask:find("ext:") == 1 and not ipmask:find("%s") then
 		elseif ipmask:find("rule-set:", 1, true) == 1 or ipmask:find("rs:") == 1 then
 			local w = ipmask:sub(ipmask:find(":") + 1, #ipmask)
-			if w:find("local:") == 1 or w:find("remote:") == 1 then
-				flag = 0
+			if not ((w:find("local:") == 1 and #w > 6) or (w:find("remote:") == 1 and #w > 7)) or ipmask:find("%s") then
+				return nil, ipmask .. " " .. translate("Not valid IP format, please re-enter!")
 			end
 		elseif ipmask:find("#") and ipmask:find("#") == 1 then
 		else
@@ -256,7 +263,7 @@ ip_list.description = "<br /><ul>"
 		.. "<li>" .. translate("Such as:") .. "'rule-set:local:/usr/share/sing-box/geoip-cn.srs'" .. "</li>"
 	.. "</ul>"
 .. "</li>"
-.. "<li>" .. translate("Annotation: Begining with #") .. "</li>"
+.. "<li>" .. translate("Annotation: Beginning with #") .. "</li>"
 .. "</ul>"
 
 o = s:option(Flag, "invert", "Invert", translate("Invert match result.") .. " " .. translate("Only support Sing-Box."))

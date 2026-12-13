@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Openwrt-Passwall Organization
 
 CONFIG=passwall
+DIRECT_GID=9911
 APP_PATH=/usr/share/${CONFIG}
 TMP_PATH=/tmp/etc/${CONFIG}
 TMP_PATH2=${TMP_PATH}_tmp
@@ -46,19 +47,55 @@ clean_log() {
 }
 
 config_get_type() {
+	[ "$1" = "socks_failover" ] && { printf 'socks'; return; }
 	local ret=$(uci -q get "${CONFIG}.${1}" 2>/dev/null)
-	echo "${ret:=$2}"
+	printf '%s' "${ret:=$2}"
 }
 
 config_n_get() {
+	if [ "$1" = "socks_failover" ]; then
+		local ret=""
+		local custom=$(uci -q get "${CONFIG}.@global[0].failover_custom_probe" 2>/dev/null)
+		case "$2" in
+			enabled|bind_local|enable_autoswitch) ret="1" ;;
+			http_port) ret="0" ;;
+			port) ret=$(get_cache_var "FAILOVER_PORT") ;;
+			node) ret=$(get_cache_var "FAILOVER_MAIN_NODE") ;;
+			log) ret=$(uci -q get "${CONFIG}.@global[0].log_node" 2>/dev/null); ret=${ret:-0} ;;
+			autoswitch_strategy) ret=$(uci -q get "${CONFIG}.@global[0].failover_strategy" 2>/dev/null); ret=${ret:-optimal} ;;
+			autoswitch_opt_interval) ret=$(uci -q get "${CONFIG}.@global[0].failover_opt_interval" 2>/dev/null); ret=${ret:-600} ;;
+			autoswitch_comfort_rtt) ret=$(uci -q get "${CONFIG}.@global[0].failover_comfort_rtt" 2>/dev/null); ret=${ret:-130} ;;
+			autoswitch_min_diff) ret=$(uci -q get "${CONFIG}.@global[0].failover_min_diff" 2>/dev/null); ret=${ret:-60} ;;
+			autoswitch_pool_mode) ret=$(uci -q get "${CONFIG}.@global[0].failover_mode" 2>/dev/null); ret=${ret:-auto} ;;
+			autoswitch_restore_switch) ret=$(uci -q get "${CONFIG}.@global[0].failover_restore" 2>/dev/null); ret=${ret:-1} ;;
+			autoswitch_testing_time)
+				[ "$custom" = "1" ] && ret=$(uci -q get "${CONFIG}.@global[0].failover_testing_time" 2>/dev/null)
+				ret=${ret:-30}
+				;;
+			autoswitch_connect_timeout)
+				[ "$custom" = "1" ] && ret=$(uci -q get "${CONFIG}.@global[0].failover_connect_timeout" 2>/dev/null)
+				ret=${ret:-3}
+				;;
+			autoswitch_retry_num)
+				[ "$custom" = "1" ] && ret=$(uci -q get "${CONFIG}.@global[0].failover_retry_num" 2>/dev/null)
+				ret=${ret:-1}
+				;;
+			autoswitch_probe_url)
+				[ "$custom" = "1" ] && ret=$(uci -q get "${CONFIG}.@global[0].failover_probe_url" 2>/dev/null)
+				ret=${ret:-https://www.gstatic.com/generate_204}
+				;;
+		esac
+		printf '%s' "${ret:=$3}"
+		return
+	fi
 	local ret=$(uci -q get "${CONFIG}.${1}.${2}" 2>/dev/null)
-	echo "${ret:=$3}"
+	printf '%s' "${ret:=$3}"
 }
 
 config_t_get() {
 	local index=${4:-0}
 	local ret=$(uci -q get "${CONFIG}.@${1}[${index}].${2}" 2>/dev/null)
-	echo "${ret:=${3}}"
+	printf '%s' "${ret:=${3}}"
 }
 
 eval_set_val() {
@@ -87,13 +124,13 @@ lua_api() {
 }
 
 eval_cache_var() {
-	[ -s "$TMP_PATH/var" ] && eval $(cat "$TMP_PATH/var")
+	[ -s "$TMP_PATH/var" ] && . "$TMP_PATH/var"
 }
 
 del_cache_var() {
 	local key="${1}"
 	[ -n "${key}" ] && [ -f "${TMP_PATH}/var" ] && {
-		sed -i "/${key}=/d" $TMP_PATH/var >/dev/null 2>&1
+		sed -i "/^${key}=/d" "$TMP_PATH/var" >/dev/null 2>&1
 	}
 }
 
@@ -105,17 +142,17 @@ set_cache_var() {
 		local val="$@"
 		[ -n "${val}" ] && {
 			[ ! -d $TMP_PATH ] && mkdir -p $TMP_PATH
-			echo "${key}=\"${val}\"" >> $TMP_PATH/var
-			eval ${key}=\"${val}\"
+			printf '%s=%s\n' "$key" "$(shell_quote "$val")" >> "$TMP_PATH/var"
+			eval "$key=\$val"
 		}
 	}
 }
 
 get_cache_var() {
-	local key="${1}"
-	[ -n "${key}" ] && [ -s "$TMP_PATH/var" ] && {
-		echo $(cat $TMP_PATH/var | grep "^${key}=" | awk -F '=' '{print $2}' | tail -n 1 | awk -F'"' '{print $2}')
-	}
+	[ -n "$1" ] && [ -s "$TMP_PATH/var" ] && (
+		. "$TMP_PATH/var"
+		eval "printf '%s' \"\${$1-}\""
+	)
 }
 
 first_type() {
@@ -130,26 +167,6 @@ get_enabled_anonymous_secs() {
 	uci -q show "${CONFIG}" | grep "${1}\[.*\.enabled='1'" | cut -d '.' -sf2
 }
 
-get_geoip() {
-	local geo_output_path="$TMP_PATH2/geo_output"
-	mkdir -p ${geo_output_path}
-	local geoip_code="$1"
-	local geoip_type_flag=""
-	local output_path="${geo_output_path}/geoip-${geoip_code}-$2"
-	[ ! -s "${output_path}" ] && {
-		local geoip_path="$(config_n_get @global_rules[0] v2ray_location_asset)"
-		geoip_path="${geoip_path%*/}/geoip.dat"
-		local bin="$(first_type $(config_n_get @global_app[0] geoview_file) geoview)"
-		[ -n "$bin" ] && [ -s "$geoip_path" ] || { echo ""; return; }
-		case "$2" in
-			"ipv4") geoip_type_flag="-ipv6=false" ;;
-			"ipv6") geoip_type_flag="-ipv4=false" ;;
-		esac
-		"$bin" -input "$geoip_path" -list "$geoip_code" $geoip_type_flag -lowmem=true -output ${output_path}
-	}
-	[ -s "${output_path}" ] && cat "${output_path}"
-}
-
 get_host_ip() {
 	local host=$2
 	local count=$3
@@ -157,18 +174,18 @@ get_host_ip() {
 	local isip=""
 	local ip=""
 	if [ "$1" = "ipv6" ]; then
-		isip=$(echo $host | grep -Eo "$IPv6_REGEX")
-		if [ -n "$isip" ]; then
-			ip=$(echo "$host" | tr -d '[]')
-		fi
+		host=${host#[}
+		host=${host%]}
+		isip=$(printf '%s' "$host" | grep -E "^($IPv6_REGEX)$")
+		[ -n "$isip" ] && ip=$isip
 	else
-		isip=$(echo $host | grep -Eo "$IPv4_REGEX")
+		isip=$(printf '%s' "$host" | grep -E "^($IPv4_REGEX)$")
 		[ -n "$isip" ] && ip=$isip
 	fi
 	[ -z "$isip" ] && {
 		local t=4
 		[ "$1" = "ipv6" ] && t=6
-		local vpsrip=$(resolveip -$t -t $count $host | awk 'NR==1{print}')
+		local vpsrip=$(resolveip -$t -t "$count" "$host" | awk 'NR==1{print}')
 		ip=$vpsrip
 	}
 	[ -n "$ip" ] && echo "$ip"
@@ -192,19 +209,20 @@ get_ip_port_from() {
 	local __portv=${1}; shift 1
 	local __ucipriority=${1}; shift 1
 
-	local val1 val2
-	val2=$(echo "$__host" | sed -n '
-		s/^[^#]*[#]\([0-9]*\)$/\1/p; t;
-		s/^\(\[[^]]*\]\)[:]\([0-9]*\)$/\2/p; t;
-		s/^.*[:#]\([0-9]*\)$/\1/p
-	')
+	local val1="$__host" val2
+	case "$__host" in
+		*\#*) val1=${__host%#*}; val2=${__host##*#} ;;
+		\[*\]:*) val1=${__host%\]:*}; val2=${__host##*:} ;;
+		*:*:*) ;;
+		*:*) val1=${__host%:*}; val2=${__host##*:} ;;
+	esac
 	if [ -n "${__ucipriority}" ]; then
-		val2=$(config_n_get ${__host} port "${val2}")
-		val1=$(config_n_get ${__host} address "${__host%%${val2:+[:#]${val2}*}}")
-	else
-		val1="${__host%%${val2:+[:#]${val2}*}}"
+		val2=$(config_n_get "$__host" port "$val2")
+		val1=$(config_n_get "$__host" address "$val1")
 	fi
-	eval "${__ipv}=\"$val1\"; ${__portv}=\"$val2\""
+	val1=${val1#[}
+	val1=${val1%]}
+	eval "${__ipv}=\$val1; ${__portv}=\$val2"
 }
 
 parse_doh() {
@@ -237,20 +255,14 @@ parse_doh() {
 
 host_from_url(){
 	local f="${1}"
-
-	## Remove protocol part of url  ##
-	f="${f##http://}"
-	f="${f##https://}"
-	f="${f##ftp://}"
-	f="${f##sftp://}"
-
-	## Remove username and/or username:password part of URL  ##
-	f="${f##*:*@}"
-	f="${f##*@}"
-
-	## Remove rest of urls ##
-	f="${f%%/*}"
-	echo "${f%%:*}"
+	f=${f#*://}
+	f=${f%%[/?#]*}
+	f=${f##*@}
+	case "$f" in
+		\[*\]*) f=${f#\[}; f=${f%%\]*} ;;
+		*) f=${f%%:*} ;;
+	esac
+	printf '%s' "$f"
 }
 
 hosts_foreach() {
@@ -268,6 +280,7 @@ hosts_foreach() {
 		__ret=$?
 		[ ${__ret} -ge ${ERROR_NO_CATCH:-1} ] && return ${__ret}
 	done
+	return 0
 }
 
 check_host() {
@@ -354,6 +367,7 @@ get_new_port() {
 		fi
 	fi
 	([ "$port" -lt "$min_port" ] || [ "$port" -gt "$max_port" ]) && port=$default_start_port
+	local start_port=$port
 	while :; do
 		local result=$(check_port_exists "$port" "$protocol")
 		if [ "$is_auto" = "1" ] && [ -n "$(get_cache_var "get_port_${port}")" ]; then
@@ -364,13 +378,10 @@ get_new_port() {
 		if [ "$port" -lt "$max_port" ]; then
 			# If the port is smaller than the maximum port, increment by 1 and continue.
 			port=$(expr "$port" + 1)
-		elif [ "$port" -gt "$min_port" ]; then
-			# If the port is greater than the minimum port, decrement by 1 and continue.
-			port=$(expr "$port" - 1)
 		else
-			# Otherwise, reassign the default starting port.
-			port=$default_start_port
+			port=$min_port
 		fi
+		[ "$port" -eq "$start_port" ] && return 1
 	done
 	if [ "$is_auto" = "1" ]; then
 		# Set cache to prevent the port from being allocated again.
@@ -432,11 +443,16 @@ add_ip2route() {
 	[ -z "${device}" ] && device="$2"
 
 	if [ -n "${gateway}" ]; then
-		route add -host ${ip} gw ${gateway} dev ${device} >/dev/null 2>&1
-		echo "$ip" >> $TMP_ROUTE_PATH/${device}
-		echolog "  - [${remarks}]添加到接口[${device}]路由表成功！"
+		if route add -host "$ip" gw "$gateway" dev "$device" >/dev/null 2>&1; then
+			printf '%s\n' "$ip" >> "$TMP_ROUTE_PATH/$device"
+			echolog "  - [${remarks}]添加到接口[${device}]路由表成功！"
+		else
+			echolog "  - [${remarks}]添加到接口[${device}]路由表失败！"
+			return 1
+		fi
 	else
-		echolog "  - [${remarks}]添加到接口[${device}]路由表失功！原因是找不到[${device}]网关。"
+		echolog "  - [${remarks}]添加到接口[${device}]路由表失败！原因是找不到[${device}]网关。"
+		return 1
 	fi
 }
 
@@ -451,12 +467,25 @@ delete_ip2route() {
 	}
 }
 
+shell_quote() {
+	printf "'"
+	printf '%s' "$1" | sed "s/'/'\\\\''/g"
+	printf "'"
+}
+
+get_process_start_time() {
+	sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $20}'
+}
+
 ln_run() {
 	local file_func=${1}
 	local ln_name=${2}
 	local output=${3}
 
 	shift 3;
+	case "$ln_name" in
+		dnsmasq*) set -- -k "$@" ;;
+	esac
 	if [  "${file_func%%/*}" != "${file_func}" ]; then
 		[ ! -L "${file_func}" ] && {
 			ln -s "${file_func}" "${TMP_BIN_PATH}/${ln_name}" >/dev/null 2>&1
@@ -470,27 +499,24 @@ ln_run() {
 		return 1
 	}
 
-	${file_func:-echolog " - ${ln_name}"} "$@" >${output} 2>&1 &
+	"$file_func" "$@" >"$output" 2>&1 &
+	local pid=$!
 
 	[ "$NO_REC_PROCESS" = "1" ] && return
-	process_count=$(ls $TMP_SCRIPT_FUNC_PATH | wc -l)
-	process_count=$((process_count + 1))
-	echo "${file_func:-echolog "  - ${ln_name}"} $@ >${output}" > $TMP_SCRIPT_FUNC_PATH/$process_count
+	local process_file=$(mktemp "$TMP_SCRIPT_FUNC_PATH/XXXXXX")
+	local arg
+	{
+		printf '%s\n' "$pid" "$(get_process_start_time "$pid")"
+		printf '%s' "$(shell_quote "$file_func")"
+		for arg in "$@"; do
+			printf ' %s' "$(shell_quote "$arg")"
+		done
+		printf ' >%s 2>&1\n' "$(shell_quote "$output")"
+	} > "$process_file"
 }
 
 kill_all() {
 	kill -9 $(pidof "$@") >/dev/null 2>&1
-}
-
-get_subscribe_host(){
-	local line
-	uci show "${CONFIG}" | grep "=subscribe_list" | while read -r line; do
-		local section="$(echo "$line" | cut -d '.' -sf 2 | cut -d '=' -sf 1)"
-		local url="$(config_n_get $section url)"
-		[ -n "$url" ] || continue
-		url="$(host_from_url "$url")"
-		echo "$url"
-	done
 }
 
 gen_lanlist() {
@@ -504,26 +530,24 @@ gen_lanlist_6() {
 get_wan_ips() {
 	local family="$1"
 	local NET_ADDR
-	local iface
+	local iface addr addrs
 	local INTERFACES=$(ubus call network.interface dump | jsonfilter -e \
-			'@.interface[!(@.interface ~ /lan/) && !(@.l3_device ~ /\./) && @.route[0]].interface')
+			'@.interface[!(@.interface ~ /lan/) && @.route[0]].interface')
 	for iface in $INTERFACES; do
-		local addr
 		if [ "$family" = "ip6" ]; then
-			network_get_ipaddr6 addr "$iface"
-			case "$addr" in
-				""|fe80*) continue ;;
-			esac
+			network_get_ipaddrs6 addrs "$iface"
 		else
-			network_get_ipaddr addr "$iface"
-			case "$addr" in
-				""|"0.0.0.0") continue ;;
-			esac
+			network_get_ipaddrs addrs "$iface"
 		fi
-		case " $NET_ADDR " in
-			*" $addr "*) ;;
-			*) NET_ADDR="${NET_ADDR:+$NET_ADDR }$addr" ;;
-		esac
+		for addr in $addrs; do
+			case "$addr" in
+				""|0.0.0.0|::|fe80:*) continue ;;
+			esac
+			case " $NET_ADDR " in
+				*" $addr "*) ;;
+				*) NET_ADDR="${NET_ADDR:+$NET_ADDR }$addr" ;;
+			esac
+		done
 	done
 	echo "$NET_ADDR"
 }
@@ -556,4 +580,38 @@ get_local_ips() {
 	for ip in $NET_ADDR; do
 		echo "$ip"
 	done
+}
+
+sync_wan_ip_cache_and_conntrack() {
+	local family="$1"
+	local new_ips="$2"
+	[ -d "$TMP_PATH" ] || mkdir -p "$TMP_PATH" 2>/dev/null
+	local cache_file="${TMP_PATH}/wan_${family}.cache"
+	local old_ips=""
+	[ -f "$cache_file" ] && old_ips=$(cat "$cache_file" 2>/dev/null)
+	printf '%s\n' "$new_ips" > "$cache_file"
+	[ -n "$old_ips" ] || return 0
+
+	local has_ct=0
+	command -v conntrack >/dev/null 2>&1 && has_ct=1
+	local old_ip flushed=0
+	for old_ip in $old_ips; do
+		case " $new_ips " in
+			*" $old_ip "*) ;;
+			*)
+				echo "$old_ip"
+				if [ "$has_ct" = "1" ]; then
+					if [ "$family" = "ip6" ]; then
+						conntrack -D -f ipv6 -p udp --reply-dst "$old_ip" >/dev/null 2>&1
+						conntrack -D -f ipv6 -p udp --orig-src "$old_ip" >/dev/null 2>&1
+					else
+						conntrack -D -p udp --reply-dst "$old_ip" >/dev/null 2>&1
+					fi
+				fi
+				flushed=1
+			;;
+		esac
+	done
+	[ "$flushed" = "1" ] && ip route flush cache >/dev/null 2>&1
+	return 0
 }

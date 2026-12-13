@@ -85,7 +85,7 @@ define_nic() {
 	# get all active NICs
 	for dev in $(ls /sys/class/net/); do
 		#ipv4
-		sub=$(ip -o -4 addr|sed -En "s|.*${dev}\s+inet\s+([0-9\./]+).*|\1|gp")
+		sub=$(ip -o -4 addr|sed -En "s|.*${dev}\s+inet\s+([0-9\./]+).*|\1|gp"|head -1)
 		eval "NIC_${dev//[[:punct:]]/_}=\"\$sub\""
 		#ipv6
 		sub=$(ip -o -6 addr|sed -En "s|.*${dev}\s+inet6\s+([A-Za-z0-9\./:]+).*|\1|gp")
@@ -132,7 +132,7 @@ log() {
 
 start_service() {
 	local client_enabled server_enabled
-	config_get client_enabled "routing" "client_enabled" "0"
+	config_get_bool client_enabled "routing" "client_enabled" "0"
 	config_get_bool server_enabled "routing" "server_enabled" "0"
 
 	if [ "$client_enabled" = "0" -a "$server_enabled" = "0" ]; then
@@ -169,7 +169,7 @@ start_service() {
 			# Set ENV variables for Client
 			export SAFE_PATHS="$RUN_DIR$(
 				yq 'with(.external-ui; select(. != null) | . = sub("(/?$)", "/placeholder"))
-					| [.external-ui, .tls.certificate, .tls.private-key, .tls.client-auth-cert] | unique | map(select(. != null))
+					| [.external-ui, .tls.certificate, .tls.private-key, .tls.client-auth-cert, .realm-opts.certificate, .realm-opts.private-key] | unique | map(select(. != null))
 					| .[] |= sub("(/[^/]+$)", "") | unique
 					| .[] | sub("(^)", ":")' \
 				"$RUN_DIR/mihomo-c.yaml" | tr -d '\n'
@@ -391,7 +391,7 @@ start_service() {
 		else
 			# Set ENV variables for Server
 			export SAFE_PATHS="$RUN_DIR$(
-				yq '.listeners | map([.certificate, .private-key, .client-auth-cert][]) | unique | map(select(. != null))
+				yq '.listeners | map([.certificate, .private-key, .client-auth-cert, .realm-opts.certificate, .realm-opts.private-key][]) | unique | map(select(. != null))
 					| .[] |= sub("(/[^/]+$)", "") | unique
 					| .[] | sub("(^)", ":")' \
 				"$RUN_DIR/mihomo-s.yaml" | tr -d '\n'

@@ -32,12 +32,8 @@ grep -Fq "const scheduledReboot = useScheduledRebootSettings(route === 'settings
 	fail 'settings route must load scheduled reboot settings'
 grep -Fq 'const firmware = useFirmwareUpdates(true);' "$APP" || \
 	fail 'settings route must share the globally active SmartSafeHub firmware state used by update notifications'
-grep -Fq 'firmware={firmware.data}' "$APP" || \
-	fail 'settings page must receive SmartSafeHub firmware status'
-grep -Fq 'firmwareError={firmware.error}' "$APP" || \
-	fail 'settings page must receive firmware status errors'
-grep -Fq 'firmwareLoading={firmware.loading}' "$APP" || \
-	fail 'settings page must receive firmware loading state'
+grep -Fq 'activeTab={tabs.settings}' "$APP" || \
+	fail 'settings must receive its selected tab'
 grep -Fq 'const configurationBackup = useConfigurationBackup();' "$APP" || \
 	fail 'settings route must wire configuration backup and restore actions'
 grep -Fq "case 'system':" "$APP" || fail 'update route must remain registered in App'
@@ -68,12 +64,16 @@ grep -Fq 'title="시간 및 시간대"' "$SETTINGS_PAGE" || \
 	fail 'settings page must expose time and timezone controls'
 grep -Fq "'지금 동기화'" "$SETTINGS_PAGE" || \
 	fail 'settings page must expose immediate NTP synchronization'
-grep -Fq 'title="진단 및 지원"' "$SETTINGS_PAGE" || \
-	fail 'diagnostic download must be grouped as diagnostic and support functionality'
+grep -Fq 'title="장치 진단"' "$SETTINGS_PAGE" || \
+	fail 'diagnostic download must remain in its own card'
 grep -Fq '원격 상태 보고' "$SETTINGS_PAGE" || \
 	fail 'settings diagnostics must expose paid/trial remote health reporting'
-grep -Fq '기본값은 꺼짐이며 언제든지 다시 끌 수 있습니다.' "$SETTINGS_PAGE" || \
-	fail 'remote health reporting must be explicit opt-in with opt-out copy'
+grep -Fq '장치의 최소 상태 정보와 이상 코드만 서버로 전송합니다.' "$SETTINGS_PAGE" || \
+	fail 'remote health reporting must explain the information transmitted'
+grep -Fq '직접 켜고 언제든지 끌 수 있습니다.' "$SETTINGS_PAGE" || \
+	fail 'remote health reporting must explain explicit opt-in and opt-out without default-state copy'
+! grep -Fq '기본값은 꺼짐이며 언제든지 다시 끌 수 있습니다.' "$SETTINGS_PAGE" || \
+	fail 'remote health reporting must not repeat unnecessary default-state copy'
 grep -Fq '개인정보 보호' "$SETTINGS_PAGE" || \
 	fail 'remote health reporting must expose a recognizable privacy section'
 grep -Fq '진단에 필요한 최소한의 상태 정보만 전송하며, 네트워크 식별 정보와 이용 내용은 보내지 않습니다.' "$SETTINGS_PAGE" || \
@@ -108,7 +108,7 @@ grep -Fq '업로드 및 검증' "$SETTINGS_PAGE" || \
 	fail 'restore flow must upload and validate an archive before confirmation'
 grep -Fq '설정 복원 및 재부팅' "$SETTINGS_PAGE" || \
 	fail 'restore flow must clearly communicate the reboot side effect'
-grep -Fq 'Wi-Fi 비밀번호, 관리자 설정, VPN 키나 라이선스 정보' "$SETTINGS_PAGE" || \
+grep -Fq 'Wi-Fi 비밀번호, 관리자 설정, VPN 키나 기기 인증 정보' "$SETTINGS_PAGE" || \
 	fail 'backup UI must warn that preserved configuration can contain secrets'
 grep -Fq 'function ScheduledRebootSection(props:' "$SETTINGS_PAGE" || \
 	fail 'settings page must expose scheduled reboot management as an embedded section'
@@ -177,21 +177,15 @@ if grep -Fq 'SoftwareUpdatesCard' "$SETTINGS_PAGE"; then
 	fail 'settings page must not embed the software update experience'
 fi
 
-grep -Fq "const customFirmwareAvailable = Boolean(firmware?.current.metadataAvailable);" "$SETTINGS_PAGE" || \
-	fail 'settings system status must detect SmartSafeHub custom firmware metadata'
-grep -Fq '`SmartSafeHub ${firmware.current.releaseVersion}`' "$SETTINGS_PAGE" || \
-	fail 'settings system status must prefer the SmartSafeHub product firmware version'
-grep -Fq '`빌드 ID ${firmware.current.buildId}`' "$SETTINGS_PAGE" || \
-	fail 'settings system status must show the immutable SmartSafeHub build ID'
-grep -Fq '`${data.software.distribution} ${data.software.version}`' "$SETTINGS_PAGE" || \
-	fail 'settings system status must retain OpenWrt firmware fallback for legacy images'
-grep -Fq '`리비전 ${data.software.revision}`' "$SETTINGS_PAGE" || \
-	fail 'settings system status must retain OpenWrt revision fallback for legacy images'
-grep -Fq '`커널 ${data.software.kernel}`' "$SETTINGS_PAGE" || \
-	fail 'settings system status must keep the actual running kernel version'
+if grep -Fq 'label="Firmware"' "$SETTINGS_PAGE"; then
+	fail 'settings must not duplicate dashboard firmware/memory/load summary cards'
+fi
+grep -Fq 'id="diagnostics-panel"' "$SETTINGS_PAGE" || fail 'diagnostics must have its own panel'
+grep -Fq 'id="time-panel"' "$SETTINGS_PAGE" || fail 'time and scheduled reboot must have their own panel'
+grep -Fq 'id="management-panel"' "$SETTINGS_PAGE" || fail 'management must have its own panel'
 grep -Fq 'Device settings' "$SETTINGS_PAGE" || \
 	fail 'settings page must visually separate device settings from system management'
-grep -Fq '시간 기준과 예약 재부팅, 진단 정보를 SmartSafeHub에서 직접 관리합니다.' "$SETTINGS_PAGE" || \
+grep -Fq '시간 기준과 예약 재부팅을 SmartSafeHub에서 직접 관리합니다.' "$SETTINGS_PAGE" || \
 	fail 'device settings description must include scheduled reboot after regrouping'
 grep -Fq 'System management' "$SETTINGS_PAGE" || \
 	fail 'settings page must retain a dedicated system management section'
@@ -222,5 +216,30 @@ grep -Fq 'await requestConfigurationBackupValidation(file.name);' "$BACKUP_HOOK"
 	fail 'uploaded backups must be validated by the backend before restore is enabled'
 grep -Fq 'if (!validated)' "$BACKUP_HOOK" || \
 	fail 'restore hook must reject attempts without a validated archive'
+
+# Consistent, responsive three-tab UI (the health and time cards share the existing grid geometry).
+grep -Fq 'title="장치 진단"' "$SETTINGS_PAGE" || fail 'local diagnostics must have their own card'
+grep -Fq 'title="원격 상태 보고"' "$SETTINGS_PAGE" || fail 'remote health reporting must have its own card'
+grep -Fq 'headerActions?: ComponentChildren;' "$SETTINGS_PAGE" || \
+  fail 'ActionCard must offer an independent right-aligned header control slot'
+grep -Fq 'justify-between gap-3' "$SETTINGS_PAGE" || \
+  fail 'ActionCard header must push the remote-report switch to the right edge'
+grep -Fq '{props.headerActions ? <div class="shrink-0">{props.headerActions}</div> : null}' "$SETTINGS_PAGE" || \
+  fail 'Remote reporting switch must use a right-aligned action area'
+# Membership remains attached to the title, but the switch is a separate header action.
+reporter_header=$(sed -n '/title="원격 상태 보고"/,/^    >/p' "$SETTINGS_PAGE")
+printf '%s\n' "$reporter_header" | grep -Fq 'titleActions={' || fail 'Remote-report PRO badge must remain adjacent to its title'
+printf '%s\n' "$reporter_header" | grep -Fq 'headerActions={' || fail 'Remote-report switch must use a distinct header action slot'
+printf '%s\n' "$reporter_header" | grep -Fq 'aria-label="원격 상태 보고 사용"' || fail 'Remote-report switch semantics must remain intact'
+grep -Fq 'title="개인정보 보호"' "$SETTINGS_PAGE" || fail 'privacy policy must have its own card'
+grep -Fq 'class="grid min-w-0 content-start gap-4"' "$SETTINGS_PAGE" || fail 'privacy policy must sit directly below remote health reporting'
+if grep -Fq 'max-w-4xl' "$SETTINGS_PAGE"; then
+  fail 'settings time tab must use the common content width'
+fi
+[ "$(grep -Fc 'grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2' "$SETTINGS_PAGE")" -ge 3 ] || \
+  fail 'diagnostics, time and management must use the same responsive two-column grid'
+grep -Fq 'ssh-password-input' "$SETTINGS_PAGE" || fail 'password fields must include dedicated autofill styling'
+grep -Fq ".ssh-app[data-theme='dark'] .ssh-password-input:-webkit-autofill" "$APP_STYLES" || \
+  fail 'dark theme must normalize browser password autofill background'
 
 echo 'PASS: settings page keeps backup/restore, timezone and device management with safe system controls'
